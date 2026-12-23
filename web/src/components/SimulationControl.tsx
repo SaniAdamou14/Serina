@@ -8,6 +8,15 @@ const MAX_FOUNDER_COUNT = 400
 const MIN_TICKS_PER_SECOND = 1
 const MAX_TICKS_PER_SECOND = 20
 
+/** Rangs de la grille de la planète : 10 × rang² + 2 tuiles. */
+const PLANET_SIZES = [
+  { frequency: 16, label: 'Petite' },
+  { frequency: 32, label: 'Moyenne' },
+  { frequency: 64, label: 'Grande' },
+  { frequency: 128, label: 'Immense' },
+  { frequency: 256, label: 'Colossale' }
+]
+
 /**
  * Écran de configuration affiché uniquement tant qu'aucune simulation n'est
  * active -- l'équivalent de l'écran de création de colonie de RimWorld.
@@ -32,12 +41,13 @@ export function SimulationControl() {
   const [founderCount, setFounderCount] = useState(40)
   const [seedInput, setSeedInput] = useState('')
   const [ticksPerSecond, setTicksPerSecond] = useState(4)
+  const [planetFrequency, setPlanetFrequency] = useState(64)
 
   const handleStartNew = async () => {
     try {
       setIsStarting(true)
       const seed = seedInput.trim() === '' ? undefined : Number(seedInput.trim())
-      await startNewSimulation({ founderCount, seed, ticksPerSecond })
+      await startNewSimulation({ founderCount, seed, ticksPerSecond, planetFrequency })
     } catch (error) {
       console.error('Failed to start simulation:', error)
     } finally {
@@ -156,6 +166,22 @@ export function SimulationControl() {
                 placeholder="Aléatoire si vide"
                 className="input-field w-full text-sm px-2 py-1"
               />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-300 mb-1">Taille de la planète</label>
+              <select
+                value={planetFrequency}
+                onChange={(e) => setPlanetFrequency(Number(e.target.value))}
+                className="input-field w-full text-sm px-2 py-1"
+              >
+                {PLANET_SIZES.map((size) => (
+                  <option key={size.frequency} value={size.frequency}>
+                    {size.label} : {(10 * size.frequency ** 2 + 2).toLocaleString('fr-FR')} tuiles
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-slate-500 mt-1">Les plus grandes demandent plus de mémoire à ouvrir sur le globe.</p>
             </div>
 
             <div>

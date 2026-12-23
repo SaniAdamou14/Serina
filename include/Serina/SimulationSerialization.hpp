@@ -350,7 +350,8 @@ namespace Serina::Simulation
             {"carrionDecayRate", params_.carrionDecayRate},
             {"sizeCostRate", params_.sizeCostRate},
             {"speciationMinCellPopulation", params_.speciationMinCellPopulation},
-            {"speciationMinPopulation", params_.speciationMinPopulation}};
+            {"speciationMinPopulation", params_.speciationMinPopulation},
+            {"planetFrequency", params_.planetFrequency}};
 
         json population = json::array();
         for (const auto &org : population_)
@@ -569,6 +570,7 @@ namespace Serina::Simulation
             params.sizeCostRate = pj.value("sizeCostRate", params.sizeCostRate);
             params.speciationMinCellPopulation = pj.value("speciationMinCellPopulation", params.speciationMinCellPopulation);
             params.speciationMinPopulation = pj.value("speciationMinPopulation", params.speciationMinPopulation);
+            params.planetFrequency = pj.value("planetFrequency", params.planetFrequency);
         }
 
         uint32_t seed = j.at("seed").get<uint32_t>();

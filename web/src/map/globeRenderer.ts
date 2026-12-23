@@ -1,27 +1,27 @@
+import { CHUNK_COUNT } from './geodesicGrid'
+import { nearestTile, PlanetLevel, PreparedPlanet, TEXTURE_WIDTH } from './planetMesh'
+
 /** Couches de sol, dans le même ordre que la carte. */
 const GROUND_TEXTURES = ['grass', 'forest', 'tropical', 'wetland', 'rock', 'sand', 'snow'];
 const TEXTURE_SIZE = 512;
-const MIN_DISTANCE = 1.35;
+const MIN_DISTANCE = 1.12;
 const MAX_DISTANCE = 5.0;
 const MAX_PITCH = 1.35;
 const FOV = 0.62;
 /** Inclinaison de l'axe : le soleil passe au-dessus de cette latitude au cœur de l'été. */
 const AXIAL_TILT = 0.41;
+/** Tour du soleil autour de la planète, en radians par seconde. */
+const SUN_SPEED = 0.02;
+/** Angle entre deux sommets voisins de l'icosaèdre : l'écart entre tuiles vaut cet angle / rang. */
+const ICOSAHEDRON_EDGE = 1.107;
+/** Une tuile plus petite que cela à l'écran ne se distingue plus : on passe à une grille plus large. */
+const MIN_TILE_PIXELS = 2.5;
 
-/** Biome du moteur (EnvironmentType) vers couche de sol ; -1 pour l'eau. */
-const BIOME_LAYER: Record<number, number> = { 0: 0, 1: 1, 2: -1, 3: -1, 4: 3, 5: 4, 6: 5, 7: 6, 8: 2, 9: 4 };
+/** Biome du moteur (EnvironmentType) vers couche de sol ; -1 pour l'océan, -2 pour les lacs. */
+const BIOME_LAYER = [0, 1, -2, -1, 3, 4, 5, 6, 2, 4];
 export const BIOME_NAMES: Record<number, string> = {
   0: 'Prairie', 1: 'Forêt', 2: 'Lac', 3: 'Océan', 4: 'Marécage', 5: 'Montagne', 6: 'Désert', 7: 'Arctique', 8: 'Forêt tropicale', 9: 'Ruines'
 };
-
-/** La planète telle que le moteur l'envoie. */
-export interface PlanetData {
-  /** [x, y, z, biome, altitude en km, température en °C, pluie en mm/an] */
-  tiles: number[][];
-  triangles: number[][];
-  /** Tuile où se trouve la carte actuelle */
-  home: number;
-}
 
 const BACKGROUND_VERTEX = `#version 300 es
 in vec2 aCorner;
@@ -56,34 +56,45 @@ void main() {
 
 const TILE_VERTEX = `#version 300 es
 in vec3 aPosition;  // repère de la planète, rayon 1
-in vec4 aTile;      // tuile, couche de sol, bord (0 au centre, 1 aux coins), altitude
+in uint aTile;      // tuile du rang le plus fin (pour les centres)
 uniform mat3 uRotation;   // de la vue vers la planète
 uniform float uDistance;
 uniform float uAspect;
+uniform int uCenters;     // les centres viennent en premier
 out vec3 vPlanet;
-out vec4 vTile;
+out float vEdge;
+flat out uint vTile;      // celle du sommet qui décide : toujours le centre
 void main() {
   vec3 view = transpose(uRotation) * aPosition;
   float depth = uDistance - view.z;
   vec2 ndc = view.xy / (depth * ${FOV});
   ndc.x /= uAspect;
-  gl_Position = vec4(ndc, (depth - 0.2) / 10.0 * 2.0 - 1.0, 1.0);
+  gl_Position = vec4(ndc, (depth - 0.02) / 10.0 * 2.0 - 1.0, 1.0);
   vPlanet = aPosition;
+  vEdge = gl_VertexID < uCenters ? 0.0 : 1.0;
   vTile = aTile;
 }
 `;
 
 const TILE_FRAGMENT = `#version 300 es
 precision highp float;
+precision highp int;
 precision mediump sampler2DArray;
 in vec3 vPlanet;
-in vec4 vTile;
+in float vEdge;
+flat in uint vTile;
 out vec4 outColor;
 uniform sampler2DArray uColors;
+uniform sampler2D uTiles;      // biome, hauteur, ombrage
+uniform int uLayers[10];
 uniform vec3 uSun;
-uniform float uHover;
-uniform float uSelected;
-uniform float uHome;
+uniform float uBorders;
+uniform int uHover;
+uniform int uSelected;
+uniform int uHome;
+uniform vec3 uSelectedCenter;
+uniform vec3 uHomeCenter;
+uniform vec2 uRing;            // cosinus des rayons extérieur et intérieur des anneaux de repère
 
 vec3 ground(int layer, vec3 p) {
   vec3 w = pow(abs(p), vec3(4.0));
@@ -96,31 +107,33 @@ vec3 ground(int layer, vec3 p) {
 
 void main() {
   vec3 p = normalize(vPlanet);
-  float tile = vTile.x;
-  // floor et non int() : int(-0.5) vaut 0, et toute l'eau deviendrait de la prairie.
-  int layer = int(floor(vTile.y + 0.5));
-  float edge = vTile.z;
-  float elevation = vTile.w;
+  int tile = int(vTile);
+  vec4 data = texelFetch(uTiles, ivec2(tile % ${TEXTURE_WIDTH}, tile / ${TEXTURE_WIDTH}), 0);
+  int layer = uLayers[int(data.r * 255.0 + 0.5)];
+  float height = data.g;
   vec3 color;
   if (layer < 0) {
     // Plus c'est profond, plus c'est sombre ; les lacs sont plus clairs.
-    float depth = clamp(-elevation / 4.0, 0.0, 1.0);
-    color = layer == -2 ? vec3(0.12, 0.36, 0.44) : mix(vec3(0.08, 0.32, 0.42), vec3(0.02, 0.09, 0.22), depth);
+    color = layer == -2 ? vec3(0.12, 0.36, 0.44) : mix(vec3(0.08, 0.32, 0.42), vec3(0.02, 0.09, 0.22), height);
   } else {
-    color = ground(layer, p);
-    // Le relief se lit à la teinte : les hauteurs foncent un peu.
-    color *= 1.0 - 0.18 * clamp(elevation / 5.0, 0.0, 1.0);
+    // Le relief se lit à la teinte et à l'ombrage des pentes.
+    color = ground(layer, p) * (1.0 - 0.18 * height) * (0.55 + 0.9 * data.b);
   }
   float sunlight = dot(p, uSun);
   float day = smoothstep(-0.35, 0.3, sunlight);
-  color *= (0.32 + 0.68 * day * (0.45 + 0.7 * max(sunlight, 0.0))) * mix(vec3(0.7, 0.78, 1.0), vec3(1.0), day);
+  color *= (0.45 + 0.55 * day * (0.45 + 0.7 * max(sunlight, 0.0))) * mix(vec3(0.7, 0.78, 1.0), vec3(1.0), day);
 
   // Contour des tuiles, discret ; plus marqué pour la tuile survolée, choisie, ou celle de la carte.
-  float border = smoothstep(0.86, 0.97, edge);
-  color = mix(color, color * 0.55, border * 0.6);
-  if (abs(tile - uHover) < 0.5) color = mix(color, vec3(1.0), 0.18 + 0.5 * border);
-  if (abs(tile - uSelected) < 0.5) color = mix(color, vec3(0.9, 0.82, 0.57), 0.15 + 0.85 * border);
-  if (abs(tile - uHome) < 0.5) color = mix(color, vec3(1.0, 0.75, 0.25), 0.25 + 0.75 * border);
+  float border = smoothstep(0.86, 0.97, vEdge);
+  color = mix(color, color * 0.55, border * 0.6 * uBorders);
+  if (tile == uHover) color = mix(color, vec3(1.0), 0.18 + 0.5 * border);
+  if (tile == uSelected) color = mix(color, vec3(0.9, 0.82, 0.57), 0.15 + 0.85 * border);
+  if (tile == uHome) color = mix(color, vec3(1.0, 0.75, 0.25), 0.25 + 0.75 * border);
+  // Les anneaux restent visibles quand les tuiles sont minuscules, à tous les niveaux de détail.
+  float selected = dot(p, uSelectedCenter);
+  if (selected > uRing.x && selected < uRing.y) color = vec3(0.95, 0.92, 0.8);
+  float home = dot(p, uHomeCenter);
+  if (home > uRing.x && home < uRing.y) color = vec3(1.0, 0.75, 0.25);
   outColor = vec4(color, 1.0);
 }
 `;
@@ -161,20 +174,40 @@ function normalize(v: number[]): number[] {
   return [v[0] / len, v[1] / len, v[2] / len];
 }
 
+interface LevelMesh {
+  vao: WebGLVertexArrayObject
+  buffers: WebGLBuffer[]
+  level: PlanetLevel
+}
+
+/** Ce qui a été dessiné à la dernière image, pour les mesures. */
+export interface GlobeStats {
+  frequency: number
+  chunks: number
+  triangles: number
+  frameMs: number
+}
+
 /**
  * La planète entière, façon RimWorld : chaque tuile du moteur est un hexagone (ou l'un des
  * douze pentagones), avec son biome, son relief et son climat. Glisser pour tourner,
  * molette pour zoomer.
+ *
+ * Une grosse planète reste fluide : seuls les paquets visibles sont dessinés, à une grille
+ * d'autant plus large que les tuiles sont petites à l'écran, et plus large encore si la machine
+ * peine.
  */
 export class GlobeRenderer {
   private gl: WebGL2RenderingContext;
+  private provokingFirst = false;
   private background!: WebGLProgram;
   private tileProgram!: WebGLProgram;
+  private uniforms: Record<string, WebGLUniformLocation | null> = {};
   private quad!: WebGLVertexArrayObject;
-  private mesh: WebGLVertexArrayObject | null = null;
-  private indexCount = 0;
+  private meshes: LevelMesh[] = [];
+  private tileData: WebGLTexture | null = null;
   private colors!: WebGLTexture;
-  private planet: PlanetData | null = null;
+  private planet: PreparedPlanet | null = null;
   private hover = -1;
   private selected = -1;
   private yaw = 0;
@@ -188,8 +221,14 @@ export class GlobeRenderer {
   private startMs = performance.now();
   private lastFrameMs = 0;
   private lastInteractionMs = 0;
+  private current = 0;
+  private lastPick: number[] = [];
+  private intervals: number[] = [];
+  private detailBias = 1;
   private ready = false;
   private lost = false;
+  private destroyed = false;
+  private stats: GlobeStats = { frequency: 0, chunks: 0, triangles: 0, frameMs: 0 };
 
   private onContextLost = (e: Event) => {
     e.preventDefault();
@@ -200,11 +239,11 @@ export class GlobeRenderer {
 
   private onContextRestored = () => {
     this.lost = false;
-    this.init().then(() => { this.frameHandle = requestAnimationFrame(this.frame); }).catch((e) => this.onError?.(e));
+    this.start().catch((e) => this.onError?.(e));
   };
 
   constructor(private canvas: HTMLCanvasElement, private onError?: (error: Error) => void) {
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('WebGL2 indisponible sur ce navigateur');
     this.gl = gl;
     canvas.addEventListener('webglcontextlost', this.onContextLost);
@@ -213,19 +252,48 @@ export class GlobeRenderer {
 
   async start() {
     await this.init();
-    this.frameHandle = requestAnimationFrame(this.frame);
+    // Fermé pendant le chargement : ne pas lancer une boucle que plus personne n'arrêterait.
+    if (!this.destroyed) this.frameHandle = requestAnimationFrame(this.frame);
   }
 
   destroy() {
+    this.destroyed = true;
     cancelAnimationFrame(this.frameHandle);
     this.canvas.removeEventListener('webglcontextlost', this.onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+    // Une grosse planète pèse plus de 100 Mo sur la carte graphique : on les rend tout de suite.
+    const gl = this.gl;
+    this.releasePlanet();
+    gl.deleteTexture(this.colors ?? null);
+    gl.deleteProgram(this.background ?? null);
+    gl.deleteProgram(this.tileProgram ?? null);
+    gl.deleteVertexArray(this.quad ?? null);
+  }
+
+  private releasePlanet() {
+    const gl = this.gl;
+    for (const mesh of this.meshes) {
+      gl.deleteVertexArray(mesh.vao);
+      mesh.buffers.forEach((b) => gl.deleteBuffer(b));
+    }
+    this.meshes = [];
+    gl.deleteTexture(this.tileData);
+    this.tileData = null;
   }
 
   private async init() {
     const gl = this.gl;
+    // La couleur d'une tuile vient du sommet « décideur » de chaque triangle : son centre.
+    const provoking = gl.getExtension('WEBGL_provoking_vertex') as
+      { FIRST_VERTEX_CONVENTION_WEBGL: number; provokingVertexWEBGL: (mode: number) => void } | null;
+    provoking?.provokingVertexWEBGL(provoking.FIRST_VERTEX_CONVENTION_WEBGL);
+    this.provokingFirst = provoking !== null;
+
     this.background = compile(gl, BACKGROUND_VERTEX, BACKGROUND_FRAGMENT, ['aCorner']);
     this.tileProgram = compile(gl, TILE_VERTEX, TILE_FRAGMENT, ['aPosition', 'aTile']);
+    for (const name of ['uRotation', 'uDistance', 'uAspect', 'uCenters', 'uColors', 'uTiles', 'uLayers', 'uSun', 'uBorders',
+      'uHover', 'uSelected', 'uHome', 'uSelectedCenter', 'uHomeCenter', 'uRing'])
+      this.uniforms[name] = gl.getUniformLocation(this.tileProgram, name);
     const buffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -234,9 +302,15 @@ export class GlobeRenderer {
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null);
-    this.mesh = null;
-    this.colors = await this.loadColors();
-    if (this.planet) this.buildMesh(this.planet);
+    this.meshes = [];
+    this.tileData = null;
+    const colors = await this.loadColors();
+    if (this.destroyed) {
+      gl.deleteTexture(colors);
+      return;
+    }
+    this.colors = colors;
+    if (this.planet) this.upload(this.planet);
     this.ready = true;
   }
 
@@ -278,57 +352,60 @@ export class GlobeRenderer {
     return texture;
   }
 
-  setPlanet(planet: PlanetData) {
+  setPlanet(planet: PreparedPlanet) {
     this.planet = planet;
-    if (this.ready) this.buildMesh(planet);
+    this.lastPick = [];
+    this.selected = this.hover = -1;
+    // Le soleil commence près de la carte, qui s'ouvre ainsi de jour, l'aube d'un côté.
+    const home = planet.tiles.home;
+    if (home >= 0) {
+      const [x, , z] = this.center(planet.levels[0], home);
+      this.startMs = performance.now() - ((Math.atan2(x, z) + 0.5) / SUN_SPEED) * 1000;
+    }
+    if (this.ready) this.upload(planet);
   }
 
-  /** Chaque tuile en éventail : son centre, puis ses coins, centres des triangles qui l'entourent. */
-  private buildMesh(planet: PlanetData) {
+  private upload(planet: PreparedPlanet) {
     const gl = this.gl;
-    const around: number[][] = planet.tiles.map(() => []);
-    const corners = planet.triangles.map((t) => {
-      const [a, b, c] = t.map((i) => planet.tiles[i]);
-      return normalize([a[0] + b[0] + c[0], a[1] + b[1] + c[1], a[2] + b[2] + c[2]]);
-    });
-    planet.triangles.forEach((t, k) => t.forEach((i) => around[i].push(k)));
+    this.releasePlanet();
 
-    const vertices: number[] = [];
-    const indices: number[] = [];
-    planet.tiles.forEach((tile, i) => {
-      const center = [tile[0], tile[1], tile[2]];
-      // Repère tangent pour ranger les coins autour du centre.
-      const up = Math.abs(center[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
-      const u = normalize([up[1] * center[2] - up[2] * center[1], up[2] * center[0] - up[0] * center[2], up[0] * center[1] - up[1] * center[0]]);
-      const v = [center[1] * u[2] - center[2] * u[1], center[2] * u[0] - center[0] * u[2], center[0] * u[1] - center[1] * u[0]];
-      const ring = around[i]
-        .map((k) => corners[k])
-        .sort((p, q) => Math.atan2(p[0] * v[0] + p[1] * v[1] + p[2] * v[2], p[0] * u[0] + p[1] * u[1] + p[2] * u[2]) -
-          Math.atan2(q[0] * v[0] + q[1] * v[1] + q[2] * v[2], q[0] * u[0] + q[1] * u[1] + q[2] * u[2]));
-      const biome = tile[3];
-      const layer = BIOME_LAYER[biome] ?? 0;
-      const shade = biome === 2 ? -2 : layer;
-      const base = vertices.length / 7;
-      vertices.push(center[0], center[1], center[2], i, shade, 0, tile[4]);
-      for (const p of ring) vertices.push(p[0], p[1], p[2], i, shade, 1, tile[4]);
-      for (let r = 0; r < ring.length; r++) indices.push(base, base + 1 + r, base + 1 + ((r + 1) % ring.length));
+    this.meshes = planet.levels.map((level) => {
+      const vao = gl.createVertexArray()!;
+      gl.bindVertexArray(vao);
+      const positions = gl.createBuffer()!;
+      gl.bindBuffer(gl.ARRAY_BUFFER, positions);
+      gl.bufferData(gl.ARRAY_BUFFER, level.positions, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+      const ids = gl.createBuffer()!;
+      gl.bindBuffer(gl.ARRAY_BUFFER, ids);
+      gl.bufferData(gl.ARRAY_BUFFER, level.tileIds, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 0, 0);
+      // Les paquets rangent le centre en dernier, la convention de WebGL. En convention « premier
+      // sommet », que certains pilotes traitent bien plus vite, on le remet en tête.
+      let indices = level.indices;
+      if (this.provokingFirst) {
+        indices = new Uint32Array(level.indices.length);
+        for (let i = 0; i < indices.length; i += 3) {
+          indices[i] = level.indices[i + 2];
+          indices[i + 1] = level.indices[i];
+          indices[i + 2] = level.indices[i + 1];
+        }
+      }
+      const elements = gl.createBuffer()!;
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, elements);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      gl.bindVertexArray(null);
+      return { vao, buffers: [positions, ids, elements], level };
     });
 
-    const vao = gl.createVertexArray()!;
-    gl.bindVertexArray(vao);
-    const vbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW);
-    gl.enableVertexAttribArray(0);
-    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
-    gl.enableVertexAttribArray(1);
-    gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
-    const ibo = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(indices), gl.STATIC_DRAW);
-    gl.bindVertexArray(null);
-    this.mesh = vao;
-    this.indexCount = indices.length;
+    const { pixels, width, height } = planet.texture;
+    this.tileData = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.tileData);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   }
 
   setSelection(tile: number | null) {
@@ -357,19 +434,27 @@ export class GlobeRenderer {
     this.lastInteractionMs = performance.now();
   }
 
+  private center(level: PlanetLevel, tile: number): number[] {
+    return [level.positions[3 * tile], level.positions[3 * tile + 1], level.positions[3 * tile + 2]];
+  }
+
   /** Tourne la planète pour mettre une tuile face à la caméra. */
   focusTile(tile: number) {
-    const t = this.planet?.tiles[tile];
-    if (!t) return;
+    if (!this.planet || tile < 0) return;
+    const t = this.center(this.planet.levels[0], tile);
     this.targetYaw = Math.atan2(t[0], t[2]);
     this.targetPitch = Math.max(-MAX_PITCH, Math.min(MAX_PITCH, -Math.asin(Math.max(-1, Math.min(1, t[1])))));
     this.lastInteractionMs = performance.now();
   }
 
-  /** Tuile sous un point de l'écran, ou null si on vise l'espace. */
+  /**
+   * Tuile sous un point de l'écran, au niveau de détail affiché, ou null si on vise l'espace. On
+   * part de la dernière tuile trouvée et on avance de voisine en voisine : quelques pas, même sur
+   * des millions de tuiles.
+   */
   pickTile(clientX: number, clientY: number): number | null {
-    const planet = this.planet;
-    if (!planet) return null;
+    const mesh = this.meshes[this.current];
+    if (!mesh) return null;
     const rect = this.canvas.getBoundingClientRect();
     const aspect = rect.width / Math.max(rect.height, 1);
     const x = (((clientX - rect.left) / rect.width) * 2 - 1) * aspect * FOV;
@@ -380,23 +465,15 @@ export class GlobeRenderer {
     if (disc < 0) return null;
     const t = -b - Math.sqrt(disc);
     const p = apply(rotation(this.yaw, this.pitch), [rd[0] * t, rd[1] * t, this.distance + rd[2] * t]);
-    let best = -1;
-    let bestDot = -2;
-    planet.tiles.forEach((tile, i) => {
-      const d = tile[0] * p[0] + tile[1] * p[1] + tile[2] * p[2];
-      if (d > bestDot) {
-        bestDot = d;
-        best = i;
-      }
-    });
-    return best;
+    const best = nearestTile(mesh.level, p, this.lastPick[this.current] ?? 0);
+    this.lastPick[this.current] = best;
+    return mesh.level.tileIds[best];
   }
 
   /** Position à l'écran du centre d'une tuile, ou null si elle est de l'autre côté. */
   project(tile: number): { x: number; y: number } | null {
-    const t = this.planet?.tiles[tile];
-    if (!t) return null;
-    const view = applyTransposed(rotation(this.yaw, this.pitch), [t[0], t[1], t[2]]);
+    if (!this.planet || tile < 0) return null;
+    const view = applyTransposed(rotation(this.yaw, this.pitch), this.center(this.planet.levels[0], tile));
     // Un point de la sphère n'est visible que s'il fait face à la caméra : z > 1 / distance.
     if (view[2] <= 1 / this.distance) return null;
     const depth = this.distance - view[2];
@@ -408,10 +485,66 @@ export class GlobeRenderer {
     };
   }
 
+  drawStats(): GlobeStats {
+    return this.stats;
+  }
+
+  /** Largeur à l'écran, en pixels, d'une tuile au centre du globe. */
+  private tilePixels(frequency: number): number {
+    return (ICOSAHEDRON_EDGE / frequency) / ((this.distance - 1) * FOV) * (this.canvas.height / 2);
+  }
+
+  private chooseLevel(): number {
+    const wanted = MIN_TILE_PIXELS * this.detailBias;
+    const found = this.meshes.findIndex((m) => this.tilePixels(m.level.frequency) >= wanted);
+    return found < 0 ? this.meshes.length - 1 : found;
+  }
+
+  /** Paquets visibles, fusionnés quand ils se suivent dans le tampon. */
+  private visibleRanges(level: PlanetLevel, turn: number[], aspect: number): [number, number][] {
+    const ranges: [number, number][] = [];
+    const horizon = Math.acos(1 / this.distance);
+    const { chunkBounds, chunkRanges } = level;
+    let chunks = 0;
+    for (let c = 0; c < CHUNK_COUNT; c++) {
+      const first = chunkRanges[2 * c], count = chunkRanges[2 * c + 1];
+      if (count === 0) continue;
+      const view = applyTransposed(turn, [chunkBounds[4 * c], chunkBounds[4 * c + 1], chunkBounds[4 * c + 2]]);
+      const radius = chunkBounds[4 * c + 3];
+      // Sur l'autre face de la planète.
+      if (Math.acos(Math.max(-1, Math.min(1, view[2]))) > horizon + radius) continue;
+      // Hors du champ, avec une marge pour la taille du paquet.
+      const depth = this.distance - view[2];
+      const margin = (radius * (1 + Math.hypot(view[0], view[1]) / depth)) / Math.max(depth - radius, 0.02) / FOV;
+      if (Math.abs(view[1]) / (depth * FOV) > 1 + margin) continue;
+      if (Math.abs(view[0]) / (depth * FOV * aspect) > 1 + margin / aspect) continue;
+      chunks++;
+      const last = ranges[ranges.length - 1];
+      if (last && last[0] + last[1] === first) last[1] += count;
+      else ranges.push([first, count]);
+    }
+    this.stats.chunks = chunks;
+    return ranges;
+  }
+
+  /** Les images trop lentes élargissent la grille ; les rapides la resserrent. */
+  private adaptDetail(interval: number) {
+    // Au-delà, l'onglet est ralenti par le navigateur : cela ne dit rien de la machine.
+    if (interval <= 0 || interval > 250) return;
+    this.intervals.push(interval);
+    if (this.intervals.length < 30) return;
+    const mean = this.intervals.reduce((a, b) => a + b, 0) / this.intervals.length;
+    this.intervals = [];
+    this.stats.frameMs = mean;
+    if (mean > 30) this.detailBias = Math.min(8, this.detailBias * 1.5);
+    else if (mean < 18) this.detailBias = Math.max(1, this.detailBias / 1.2);
+  }
+
   private frame = (now: number) => {
     if (this.lost) return;
     this.frameHandle = requestAnimationFrame(this.frame);
-    const dt = this.lastFrameMs > 0 ? Math.min(0.1, (now - this.lastFrameMs) / 1000) : 0;
+    const interval = this.lastFrameMs > 0 ? now - this.lastFrameMs : 0;
+    const dt = Math.min(0.1, interval / 1000);
     this.lastFrameMs = now;
     if (!this.ready) return;
 
@@ -421,14 +554,15 @@ export class GlobeRenderer {
       this.yaw += delta * Math.min(1, dt * 4);
       this.pitch += (this.targetPitch - this.pitch) * Math.min(1, dt * 4);
       if (Math.abs(delta) < 1e-3 && Math.abs(this.targetPitch - this.pitch) < 1e-3) this.targetYaw = this.targetPitch = null;
-    } else if (now - this.lastInteractionMs > 6000) {
+    } else if (now - this.lastInteractionMs > 6000 && this.distance > 1.6) {
       this.yaw += dt * 0.04;
     }
     this.sunLatitude += (this.targetSunLatitude - this.sunLatitude) * Math.min(1, dt * 0.5);
 
     const gl = this.gl;
-    const width = Math.round(this.canvas.clientWidth);
-    const height = Math.round(this.canvas.clientHeight);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const width = Math.round(this.canvas.clientWidth * dpr);
+    const height = Math.round(this.canvas.clientHeight * dpr);
     if (this.canvas.width !== width || this.canvas.height !== height) {
       this.canvas.width = width;
       this.canvas.height = height;
@@ -438,31 +572,59 @@ export class GlobeRenderer {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
     gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.CULL_FACE);
     gl.useProgram(this.background);
     gl.bindVertexArray(this.quad);
     gl.uniform2f(gl.getUniformLocation(this.background, 'uResolution'), width, height);
     gl.uniform1f(gl.getUniformLocation(this.background, 'uDistance'), this.distance);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    if (!this.mesh) return;
-    const p = this.tileProgram;
+    if (!this.meshes.length || !this.planet) return;
+    this.adaptDetail(interval);
+    this.current = this.chooseLevel();
+    const mesh = this.meshes[this.current];
+    const level = mesh.level;
+    const u = this.uniforms;
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
-    gl.useProgram(p);
-    gl.bindVertexArray(this.mesh);
-    const time = (now - this.startMs) / 1000;
-    const sunLon = time * 0.05;
-    gl.uniformMatrix3fv(gl.getUniformLocation(p, 'uRotation'), false, rotation(this.yaw, this.pitch));
-    gl.uniform1f(gl.getUniformLocation(p, 'uDistance'), this.distance);
-    gl.uniform1f(gl.getUniformLocation(p, 'uAspect'), width / Math.max(height, 1));
-    gl.uniform3f(gl.getUniformLocation(p, 'uSun'), Math.cos(this.sunLatitude) * Math.sin(sunLon), Math.sin(this.sunLatitude), Math.cos(this.sunLatitude) * Math.cos(sunLon));
-    gl.uniform1f(gl.getUniformLocation(p, 'uHover'), this.hover);
-    gl.uniform1f(gl.getUniformLocation(p, 'uSelected'), this.selected);
-    gl.uniform1f(gl.getUniformLocation(p, 'uHome'), this.planet?.home ?? -1);
+    gl.enable(gl.CULL_FACE);
+    gl.useProgram(this.tileProgram);
+    gl.bindVertexArray(mesh.vao);
+    const turn = rotation(this.yaw, this.pitch);
+    const sunLon = ((now - this.startMs) / 1000) * SUN_SPEED;
+    gl.uniformMatrix3fv(u.uRotation, false, turn);
+    gl.uniform1f(u.uDistance, this.distance);
+    gl.uniform1f(u.uAspect, width / Math.max(height, 1));
+    gl.uniform1i(u.uCenters, level.tileCount);
+    gl.uniform1iv(u.uLayers, BIOME_LAYER);
+    gl.uniform3f(u.uSun, Math.cos(this.sunLatitude) * Math.sin(sunLon), Math.sin(this.sunLatitude), Math.cos(this.sunLatitude) * Math.cos(sunLon));
+    const pixels = this.tilePixels(level.frequency);
+    gl.uniform1f(u.uBorders, Math.max(0, Math.min(1, (pixels - 4) / 6)));
+    gl.uniform1i(u.uHover, this.hover);
+    gl.uniform1i(u.uSelected, this.selected);
+    gl.uniform1i(u.uHome, this.planet.tiles.home);
+    const finest = this.planet.levels[0];
+    const [sx, sy, sz] = this.selected >= 0 ? this.center(finest, this.selected) : [0, 0, 0];
+    const [hx, hy, hz] = this.planet.tiles.home >= 0 ? this.center(finest, this.planet.tiles.home) : [0, 0, 0];
+    gl.uniform3f(u.uSelectedCenter, sx, sy, sz);
+    gl.uniform3f(u.uHomeCenter, hx, hy, hz);
+    // Anneau autour de la tuile affichée, d'au moins 9 pixels de rayon.
+    const angle = (cssPixels: number) => (cssPixels * dpr * (this.distance - 1) * FOV) / (height / 2);
+    const outer = Math.max((0.75 * ICOSAHEDRON_EDGE) / level.frequency, angle(9));
+    gl.uniform2f(u.uRing, Math.cos(outer), Math.cos(outer - angle(2)));
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.colors);
-    gl.uniform1i(gl.getUniformLocation(p, 'uColors'), 0);
-    gl.drawElements(gl.TRIANGLES, this.indexCount, gl.UNSIGNED_INT, 0);
+    gl.uniform1i(u.uColors, 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.tileData);
+    gl.uniform1i(u.uTiles, 1);
+    let drawn = 0;
+    for (const [first, count] of this.visibleRanges(level, turn, width / Math.max(height, 1))) {
+      gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, first * 4);
+      drawn += count / 3;
+    }
+    this.stats.frequency = level.frequency;
+    this.stats.triangles = drawn;
     gl.bindVertexArray(null);
   };
 }

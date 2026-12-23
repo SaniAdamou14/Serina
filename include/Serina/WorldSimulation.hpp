@@ -484,6 +484,9 @@ namespace Serina::Simulation
         /// chasser, ce coût l'empêche d'être gratuite. Mesuré sur 8 graines à 4000 ticks :
         /// taille moyenne normalisée de 0.43 sans coût, 0.31 avec ce taux et movementCost.
         double sizeCostRate = 0.05;
+        /// Rang de la grille de la planète : 10 × rang² + 2 tuiles (voir Planet.hpp).
+        /// 16 pour les parties d'avant ce réglage.
+        int planetFrequency = 16;
     };
 
     /// @brief Moteur de simulation unifié : individus réels, espace réel,

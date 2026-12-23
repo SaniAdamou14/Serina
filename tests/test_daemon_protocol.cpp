@@ -666,14 +666,57 @@ TEST_CASE("a slow command for one simulation does not block a concurrent command
     serverThread.detach();
 }
 
-TEST_CASE("planet sends every tile and the grid triangles", "[daemon]")
+TEST_CASE("planet sends a few bytes per tile, at the size chosen at creation", "[daemon]")
 {
     Daemon::SimulationRegistry registry;
-    Daemon::handleCommand(registry, makeRequest("create", "sim-p", {{"founderCount", 5}}));
-    auto response = Daemon::handleCommand(registry, makeRequest("planet", "sim-p", {}));
-    REQUIRE(response["status"] == "success");
-    REQUIRE(response["tiles"].size() == 2562);
-    REQUIRE(response["tiles"][0].size() == 7);
-    REQUIRE(response["triangles"].size() > 0);
-    REQUIRE(response["home"].get<int>() >= 0);
+    Daemon::handleCommand(registry, makeRequest("create", "sim-p", {{"founderCount", 5}, {"seed", 9}}));
+    Daemon::handleCommand(registry, makeRequest("create", "sim-big", {{"founderCount", 5}, {"seed", 9}, {"planetFrequency", 64}}));
+
+    auto small = Daemon::handleCommand(registry, makeRequest("planet", "sim-p", {}));
+    REQUIRE(small["status"] == "success");
+    REQUIRE(small["frequency"] == 16);
+    REQUIRE(small["tileCount"] == 2562);
+    REQUIRE(small["home"].get<int>() >= 0);
+    // Base64 : 4 caractères pour 3 octets, complétés à un multiple de 4.
+    REQUIRE(small["biome"].get<std::string>().size() == (2562 + 2) / 3 * 4);
+    REQUIRE(small["elevation"].get<std::string>().size() == (2 * 2562 + 2) / 3 * 4);
+
+    auto big = Daemon::handleCommand(registry, makeRequest("planet", "sim-big", {}));
+    REQUIRE(big["tileCount"] == 10 * 64 * 64 + 2);
+    // La même graine donne la même planète à tous les appels.
+    REQUIRE(Daemon::handleCommand(registry, makeRequest("planet", "sim-big", {}))["biome"] == big["biome"]);
+
+    auto saved = Daemon::handleCommand(registry, makeRequest("save", "sim-big", {}));
+    REQUIRE(saved["snapshot"]["params"]["planetFrequency"] == 64);
+}
+
+TEST_CASE("a save from before planet sizes keeps the 2562-tile planet", "[daemon]")
+{
+    Daemon::SimulationRegistry registry;
+    Daemon::handleCommand(registry, makeRequest("create", "sim-new", {{"founderCount", 5}, {"planetFrequency", 32}}));
+    auto snapshot = Daemon::handleCommand(registry, makeRequest("save", "sim-new", {}))["snapshot"];
+    snapshot["params"].erase("planetFrequency");
+    REQUIRE(Daemon::handleCommand(registry, makeRequest("load", "sim-old", {{"snapshot", snapshot}}))["status"] == "success");
+    CHECK(Daemon::handleCommand(registry, makeRequest("planet", "sim-old", {}))["tileCount"] == 2562);
+}
+
+TEST_CASE("a planet size out of range is refused", "[daemon]")
+{
+    Daemon::SimulationRegistry registry;
+    for (int frequency : {-1, 0, 3, 513})
+    {
+        auto response = Daemon::handleCommand(registry, makeRequest("create", "sim-x", {{"planetFrequency", frequency}}));
+        CHECK(response["status"] == "error");
+    }
+    CHECK(Daemon::handleCommand(registry, makeRequest("planet", "sim-x", {}))["status"] == "error");
+}
+
+TEST_CASE("base64 follows RFC 4648", "[daemon]")
+{
+    auto encode = [](const std::string &text) { return Daemon::base64({text.begin(), text.end()}); };
+    CHECK(encode("") == "");
+    CHECK(encode("f") == "Zg==");
+    CHECK(encode("fo") == "Zm8=");
+    CHECK(encode("foo") == "Zm9v");
+    CHECK(encode("foobar") == "Zm9vYmFy");
 }

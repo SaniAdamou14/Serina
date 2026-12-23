@@ -26,7 +26,7 @@ const DEFAULT_TICKS_PER_SECOND = 4;
 const CONNECT_RETRIES = 20;
 const CONNECT_RETRY_DELAY_MS = 250;
 /** PROTOCOL_VERSION de include/Serina/DaemonProtocol.hpp. */
-const REQUIRED_PROTOCOL = 8;
+const REQUIRED_PROTOCOL = 9;
 
 class SimulationEngine extends EventEmitter {
   constructor() {
@@ -169,6 +169,9 @@ class SimulationEngine extends EventEmitter {
     if (options.seed !== undefined && options.seed !== null && options.seed !== '') {
       createArgs.seed = Number(options.seed);
     }
+    if (options.planetFrequency) {
+      createArgs.planetFrequency = Number(options.planetFrequency);
+    }
     const createResult = await this.client.send('create', simulationId, createArgs);
     if (createResult.status !== 'success') {
       throw new Error(createResult.error || 'serina_daemon create failed');
@@ -212,7 +215,8 @@ class SimulationEngine extends EventEmitter {
   /** La planète entière, régénérée par le moteur depuis la graine du monde. */
   async getPlanet(simulationId) {
     if (!this.simulations.has(simulationId)) throw new Error('Simulation not found');
-    return this.client.send('planet', simulationId);
+    // Une très grande planète prend plusieurs secondes à générer sur une machine modeste.
+    return this.client.send('planet', simulationId, {}, 120000);
   }
 
   async getHistory(simulationId) {

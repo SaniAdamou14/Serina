@@ -18,6 +18,16 @@ function setSimulationEngine(engine) {
  *   post:
  *     summary: Démarre une simulation Serina authentique
  *     tags: [Serina]
+ *     requestBody:
+ *       content:
+ *         application/json:
+ *           schema:
+ *             type: object
+ *             properties:
+ *               initialSpecies: { type: integer, description: Individus par lignée fondatrice }
+ *               seed: { type: integer }
+ *               ticksPerSecond: { type: number }
+ *               planetFrequency: { type: integer, minimum: 4, maximum: 512, description: "Rang de la planète, 10 × rang² + 2 tuiles" }
  *     responses:
  *       200:
  *         description: Simulation démarrée avec succès
@@ -46,7 +56,8 @@ router.post('/start', async (req, res) => {
       worldSize: req.body.worldSize,
       initialSpecies: req.body.initialSpecies,
       seed: req.body.seed,
-      ticksPerSecond: req.body.ticksPerSecond
+      ticksPerSecond: req.body.ticksPerSecond,
+      planetFrequency: req.body.planetFrequency
     });
 
     if (result.success) {
