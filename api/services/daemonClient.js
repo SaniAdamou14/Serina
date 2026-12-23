@@ -8,6 +8,7 @@
 
 const net = require('net');
 const { EventEmitter } = require('events');
+const { StringDecoder } = require('string_decoder');
 
 const REQUEST_TIMEOUT_MS = 15000;
 
@@ -17,7 +18,10 @@ class DaemonClient extends EventEmitter {
     this.host = host;
     this.port = port;
     this.socket = null;
-    this.buffer = '';
+    // La ligne en cours, en morceaux : une grosse réponse (la planète) pèse des mégaoctets, et la
+    // recoller pour y chercher la fin à chaque paquet reçu coûterait le carré de sa taille.
+    this.pieces = [];
+    this.decoder = new StringDecoder('utf8');
     this.nextId = 1;
     this.pending = new Map();
     this.connected = false;
@@ -31,6 +35,9 @@ class DaemonClient extends EventEmitter {
       socket.on('connect', () => {
         this.socket = socket;
         this.connected = true;
+        // Une ligne restée en route sur une ancienne connexion ne doit pas se coller à la suivante.
+        this.pieces = [];
+        this.decoder = new StringDecoder('utf8');
         settled = true;
         resolve();
       });
@@ -68,30 +75,39 @@ class DaemonClient extends EventEmitter {
   }
 
   _onData(chunk) {
-    this.buffer += chunk.toString('utf8');
-    let idx;
-    while ((idx = this.buffer.indexOf('\n')) !== -1) {
-      const line = this.buffer.slice(0, idx);
-      this.buffer = this.buffer.slice(idx + 1);
-      if (!line.trim()) continue;
+    // Le décodeur garde un caractère coupé entre deux paquets (les accents tiennent sur deux octets).
+    const text = this.decoder.write(chunk);
+    let start = 0;
+    let end;
+    while ((end = text.indexOf('\n', start)) !== -1) {
+      this.pieces.push(text.slice(start, end));
+      const line = this.pieces.join('');
+      this.pieces = [];
+      start = end + 1;
+      this._onLine(line);
+    }
+    if (start < text.length) this.pieces.push(text.slice(start));
+  }
 
-      let message;
-      try {
-        message = JSON.parse(line);
-      } catch (err) {
-        continue; // ligne malformée : on l'ignore plutot que de planter la connexion
-      }
+  _onLine(line) {
+    if (!line.trim()) return;
 
-      const waiting = this.pending.get(message.id);
-      if (waiting) {
-        this.pending.delete(message.id);
-        clearTimeout(waiting.timeout);
-        waiting.resolve(message);
-      }
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch (err) {
+      return; // ligne malformée : on l'ignore plutot que de planter la connexion
+    }
+
+    const waiting = this.pending.get(message.id);
+    if (waiting) {
+      this.pending.delete(message.id);
+      clearTimeout(waiting.timeout);
+      waiting.resolve(message);
     }
   }
 
-  send(command, simulationId, extra = {}) {
+  send(command, simulationId, extra = {}, timeoutMs = REQUEST_TIMEOUT_MS) {
     if (!this.connected || !this.socket) {
       return Promise.reject(new Error('Not connected to serina_daemon'));
     }
@@ -103,7 +119,7 @@ class DaemonClient extends EventEmitter {
       const timeout = setTimeout(() => {
         this.pending.delete(id);
         reject(new Error(`serina_daemon command '${command}' timed out`));
-      }, REQUEST_TIMEOUT_MS);
+      }, timeoutMs);
 
       this.pending.set(id, { resolve, reject, timeout });
 

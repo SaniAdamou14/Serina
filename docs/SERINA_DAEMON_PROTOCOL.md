@@ -38,7 +38,7 @@ explaining why) plus the echoed `id`.
 
 | Command | Extra request fields | What it does |
 |---|---|---|
-| `create` | `founderCount` (default 40), `seed` (optional) | Builds a real `UnifiedWorldSimulator`, seeds the five founder lineages with `founderCount` individuals each (diploid genomes, real NEAT brains). Errors if `simulationId` already exists. |
+| `create` | `founderCount` (default 40), `seed` (optional), `planetFrequency` (default 16, 4 to 512) | Builds a real `UnifiedWorldSimulator`, seeds the five founder lineages with `founderCount` individuals each (diploid genomes, real NEAT brains). Errors if `simulationId` already exists or `planetFrequency` is out of range. |
 | `destroy` | - | Frees the simulation. |
 | `history` | - | Returns `samples`: population, species, energy, diversity and per-species counts over the whole game, at most 1000 points. |
 | `save` | - | Returns a full snapshot in `snapshot` (JSON) via `UnifiedWorldSimulator::toJson()`. |
@@ -51,6 +51,7 @@ explaining why) plus the echoed `id`.
 | `regions` | - | `gridWidth`, `gridHeight`, `regions`: one entry per cell (`gridX`, `gridY`, `environmentType`, `environmentName`, `temperature`, `primaryProducers`, `predationPressure`, `competitionIntensity`, `climaticStress`, `population`, the real count of living organisms in that cell right now). |
 | `individuals` | - | `individuals`: one real entry per living organism (`id`, `species`, `x`, `y`, `energy`, `age`), no genome internals, just enough to place and inspect it. |
 | `lineages` | - | `lineages` (see below) plus `speciationEvents`: the **full array** of real speciation events (`parentSpecies`, `newSpecies`, `generation`, `geneticDistanceAtSplit`), `extinctionEvents`, `interventions`, `convergenceSignals`, and `moments` (since protocol 8, see below). |
+| `planet` | - | The whole planet of this world (since protocol 9): `frequency`, `tileCount` (10 × frequency² + 2), `home` (the tile holding the current map), and one base64 array per attribute, little-endian, one value per tile: `biome` (u8), `elevation` (i16, metres), `temperature` (i8, °C), `rainfall` (u16, mm/year). Geometry is not sent: tiles are numbered as `Planet::buildGrid` creates them, which the web client reproduces (`web/src/map/geodesicGrid.ts`). Generated on first request, then cached. |
 | `ping` | - | Liveness check; always succeeds if the daemon is up. Returns `protocolVersion`, which the API checks before starting a game. |
 
 A lineage entry (used by both `status` and `lineages`):

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiService } from '@services/ApiService'
-import { BIOME_NAMES, GlobeRenderer, PlanetData } from '../map/globeRenderer'
+import { BIOME_NAMES, GlobeRenderer } from '../map/globeRenderer'
+import { PlanetPayload, PreparedPlanet, WATER_BIOMES } from '../map/planetMesh'
+import type { PlanetWorkerReply } from '../map/planetWorker'
 
 interface GlobeViewProps {
   simulationId: string | number | null
@@ -9,14 +11,43 @@ interface GlobeViewProps {
   onOpenHome: () => void
 }
 
+/** La planète d'une partie ne change pas : on la garde pour rouvrir le globe sans l'attendre. */
+let cached: { id: string; planet: Promise<PreparedPlanet> } | null = null
+
+function prepare(payload: PlanetPayload): Promise<PreparedPlanet> {
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(new URL('../map/planetWorker.ts', import.meta.url), { type: 'module' })
+    worker.onmessage = (event: MessageEvent<PlanetWorkerReply>) => {
+      worker.terminate()
+      if ('planet' in event.data) resolve(event.data.planet)
+      else reject(new Error(event.data.error))
+    }
+    worker.onerror = (event) => {
+      worker.terminate()
+      reject(new Error(event.message || 'La préparation de la planète a échoué'))
+    }
+    worker.postMessage(payload)
+  })
+}
+
+function loadPlanet(simulationId: string | number): Promise<PreparedPlanet> {
+  const id = String(simulationId)
+  if (cached?.id === id) return cached.planet
+  const planet = apiService.getPlanet(simulationId).then(prepare)
+  cached = { id, planet }
+  // Un échec ne doit pas rester en cache.
+  planet.catch(() => { if (cached?.id === id) cached = null })
+  return planet
+}
+
 /**
- * La planète façon RimWorld : des milliers de tuiles générées par le moteur. Seule la tuile
- * marquée a déjà sa carte : chaque tuile aura la sienne à l'étape 4 de docs/PLANET_DESIGN.md.
+ * La planète façon RimWorld : des milliers à des millions de tuiles générées par le moteur. Seule
+ * la tuile marquée a déjà sa carte : chaque tuile aura la sienne plus tard.
  */
 export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) {
   const [canvas, setCanvas] = useState<HTMLCanvasElement | null>(null)
   const renderer = useRef<GlobeRenderer | null>(null)
-  const [planet, setPlanet] = useState<PlanetData | null>(null)
+  const [planet, setPlanet] = useState<PreparedPlanet | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -41,16 +72,12 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
     }
   }, [canvas])
 
-  // La planète ne change pas pendant la partie : une seule demande.
   useEffect(() => {
     if (!simulationId) return
     let cancelled = false
-    apiService
-      .getPlanet(simulationId)
-      .then((data) => {
-        if (cancelled) return
-        setPlanet(data)
-      })
+    setSelected(null) // le numéro d'une tuile n'a de sens que sur sa planète
+    loadPlanet(simulationId)
+      .then((data) => !cancelled && setPlanet(data))
       .catch((e: Error) => !cancelled && setError(e.message))
     return () => {
       cancelled = true
@@ -60,7 +87,7 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
   useEffect(() => {
     if (!planet) return
     renderer.current?.setPlanet(planet)
-    renderer.current?.focusTile(planet.home)
+    renderer.current?.focusTile(planet.tiles.home)
   }, [planet, canvas])
   useEffect(() => {
     renderer.current?.setSelection(selected)
@@ -76,7 +103,7 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
       handle = requestAnimationFrame(follow)
       const el = marker.current
       if (!el || !planet) return
-      const at = renderer.current?.project(planet.home)
+      const at = renderer.current?.project(planet.tiles.home)
       el.style.display = at ? 'block' : 'none'
       if (at) el.style.transform = `translate(${at.x}px, ${at.y}px) translate(-50%, -140%)`
     }
@@ -95,12 +122,12 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
   }, [canvas])
 
   const describe = (tile: number) => {
-    const t = planet?.tiles[tile]
-    if (!t) return ''
-    const water = t[3] === 2 || t[3] === 3
-    const parts = [BIOME_NAMES[t[3]] ?? 'Inconnu', `${t[5].toFixed(0)} °C en moyenne`]
-    if (!water) parts.push(`${t[6].toFixed(0)} mm de pluie par an`, `${(t[4] * 1000).toFixed(0)} m d'altitude`)
-    else parts.push(`${(-t[4] * 1000).toFixed(0)} m de fond`)
+    const t = planet?.tiles
+    if (!t || tile < 0 || tile >= t.count) return ''
+    const water = WATER_BIOMES.has(t.biome[tile])
+    const parts = [BIOME_NAMES[t.biome[tile]] ?? 'Inconnu', `${t.temperature[tile]} °C en moyenne`]
+    if (!water) parts.push(`${t.rainfall[tile]} mm de pluie par an`, `${t.elevation[tile]} m d'altitude`)
+    else parts.push(`${-t.elevation[tile]} m de fond`)
     return parts.join(', ')
   }
 
@@ -143,8 +170,8 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
         onDoubleClick={(e) => {
           const tile = renderer.current?.pickTile(e.clientX, e.clientY)
           if (tile === undefined || tile === null || !planet) return
-          if (tile === planet.home) onOpenHome()
-          else setNotice("Cette tuile n'a pas encore sa propre carte. Chaque tuile aura la sienne à l'étape 4 du plan.")
+          if (tile === planet.tiles.home) onOpenHome()
+          else setNotice("Cette tuile n'a pas encore sa propre carte. Chaque tuile aura la sienne plus tard.")
         }}
       />
       <div
@@ -160,14 +187,14 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
         style={{ display: 'none' }}
       />
       <div className="absolute top-14 left-1/2 -translate-x-1/2 game-panel px-3 py-1 text-xs text-slate-300 pointer-events-none text-center">
-        {planet ? `Planète : ${planet.tiles.length} tuiles. ` : 'Chargement de la planète... '}
-        Glisser pour tourner, double-clic sur la tuile marquée pour descendre sur votre carte (P pour revenir)
+        {planet ? `Planète : ${planet.tiles.count.toLocaleString('fr-FR')} tuiles. ` : 'Construction de la planète... '}
+        Glisser pour tourner, molette pour zoomer, double-clic sur la tuile marquée pour descendre sur votre carte (P pour revenir)
       </div>
       {selected !== null && planet && (
         <div className="absolute left-2 bottom-11 game-panel w-72 p-2 text-xs space-y-1">
-          <div className="font-semibold text-sm">{BIOME_NAMES[planet.tiles[selected][3]] ?? 'Tuile'}</div>
+          <div className="font-semibold text-sm">{BIOME_NAMES[planet.tiles.biome[selected]] ?? 'Tuile'}</div>
           <div className="text-slate-300">{describe(selected)}</div>
-          {selected === planet.home ? (
+          {selected === planet.tiles.home ? (
             <button className="game-button w-full py-1" onClick={onOpenHome}>Descendre sur votre carte</button>
           ) : (
             <div className="text-slate-400">Pas encore de carte pour cette tuile.</div>

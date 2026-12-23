@@ -16,6 +16,7 @@ import {
   ResumableSimulation,
   HealthCheckResponse
 , HistoryResult } from '../types'
+import type { PlanetPayload } from '../map/planetMesh'
 
 const BASE_URL = import.meta.env.VITE_API_URL ?? ''
 
@@ -51,6 +52,7 @@ class ApiService {
     initialSpecies?: number
     seed?: number
     ticksPerSecond?: number
+    planetFrequency?: number
   } = {}) {
     return request<{ success: boolean; simulationId: SimulationId; message: string; error: string | null }>(
       '/api/serina/start',
@@ -135,9 +137,9 @@ class ApiService {
     return request<ApiResponse<EvolutionHistoryEntry[]>>(`/api/simulations/${simulationId}/history?limit=${limit}`)
   }
 
-  /** Tuiles : [x, y, z, biome, altitude en km, température en °C, pluie en mm/an]. */
+  /** La planète en quelques octets par tuile (voir map/planetMesh.ts). */
   getPlanet(simulationId: SimulationId) {
-    return request<{ status: string; tiles: number[][]; triangles: number[][]; home: number }>(`/api/serina/planet/${simulationId}`)
+    return request<{ status: string } & PlanetPayload>(`/api/serina/planet/${simulationId}`)
   }
 
   getGameHistory(simulationId: SimulationId) {

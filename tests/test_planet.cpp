@@ -5,6 +5,47 @@
 
 using namespace Serina;
 
+namespace {
+    /// FNV-1a sur les octets, identique à celui que le client web applique à sa grille.
+    uint32_t fnv1a(uint32_t h, const void *data, size_t size) {
+        const unsigned char *bytes = static_cast<const unsigned char *>(data);
+        for (size_t i = 0; i < size; ++i) {
+            h ^= bytes[i];
+            h *= 16777619u;
+        }
+        return h;
+    }
+    constexpr uint32_t FNV_START = 2166136261u;
+}
+
+TEST_CASE("the default planet stays the same from one version to the next", "[planet]") {
+    Planet::Planet planet(42);
+    uint32_t h = FNV_START;
+    for (const auto &t : planet.tiles()) {
+        h = fnv1a(h, t.center.data(), sizeof(double) * 3);
+        for (int n : t.neighbors)
+            h = fnv1a(h, &n, sizeof n);
+        h = fnv1a(h, &t.elevationKm, sizeof t.elevationKm);
+        h = fnv1a(h, &t.temperature, sizeof t.temperature);
+        h = fnv1a(h, &t.rainfall, sizeof t.rainfall);
+        const int biome = static_cast<int>(t.biome);
+        h = fnv1a(h, &biome, sizeof biome);
+    }
+    CHECK(h == 0x06d840deu);
+}
+
+TEST_CASE("the geodesic grid numbering is the one the web client rebuilds", "[planet]") {
+    Planet::Settings settings;
+    settings.frequency = 4;
+    Planet::Planet planet(1, settings);
+    uint32_t h = FNV_START;
+    for (const auto &t : planet.tiles())
+        h = fnv1a(h, t.center.data(), sizeof(double) * 3);
+    for (const auto &triangle : planet.triangles())
+        h = fnv1a(h, triangle.data(), sizeof(int) * 3);
+    CHECK(h == 0x23f36730u);
+}
+
 TEST_CASE("the planet is tiled by hexagons and twelve pentagons", "[planet]") {
     Planet::Settings settings;
     settings.frequency = 8;

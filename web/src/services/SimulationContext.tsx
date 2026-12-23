@@ -12,7 +12,7 @@ interface SimulationContextType {
   availableSimulations: SimulationSummary[]
   resumableSimulations: ResumableSimulation[]
   sendCommand: (command: SimulationCommand) => void
-  startNewSimulation: (options?: { founderCount?: number; seed?: number; ticksPerSecond?: number }) => Promise<void>
+  startNewSimulation: (options?: { founderCount?: number; seed?: number; ticksPerSecond?: number; planetFrequency?: number }) => Promise<void>
   stopCurrentSimulation: () => Promise<void>
   setSpeed: (ticksPerSecond: number) => Promise<void>
   stepSimulation: (count?: number) => Promise<void>
@@ -177,13 +177,14 @@ export function SimulationProvider({ children }: SimulationProviderProps) {
     setSimulationData(null)
   }, [])
 
-  const startNewSimulation = useCallback(async (options?: { founderCount?: number; seed?: number; ticksPerSecond?: number }) => {
+  const startNewSimulation = useCallback(async (options?: { founderCount?: number; seed?: number; ticksPerSecond?: number; planetFrequency?: number }) => {
     try {
       setConnectionError(null)
       const response = await apiService.startSimulation({
         initialSpecies: options?.founderCount,
         seed: options?.seed,
-        ticksPerSecond: options?.ticksPerSecond
+        ticksPerSecond: options?.ticksPerSecond,
+        planetFrequency: options?.planetFrequency
       })
 
       if (!response.success) {

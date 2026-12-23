@@ -14,8 +14,11 @@
 #include "SimulationSerialization.hpp"
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -27,7 +30,7 @@ namespace Serina::Daemon
 {
     /// À augmenter quand une réponse change de forme, avec REQUIRED_PROTOCOL dans
     /// api/services/simulationEngine.js : un ancien moteur est refusé, pas affiché à moitié.
-    inline constexpr int PROTOCOL_VERSION = 8;
+    inline constexpr int PROTOCOL_VERSION = 9;
 
     using json = nlohmann::json;
 
@@ -170,6 +173,61 @@ namespace Serina::Daemon
             {"importance", m.importance}};
     }
 
+    /// Rangs de planète acceptés à la création : de 162 à 2 621 442 tuiles.
+    inline constexpr int MIN_PLANET_FREQUENCY = 4;
+
+    /// @brief Base64 (RFC 4648), pour les champs binaires des réponses.
+    inline std::string base64(const std::vector<uint8_t> &bytes)
+    {
+        static const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string out;
+        out.reserve((bytes.size() + 2) / 3 * 4);
+        for (size_t i = 0; i < bytes.size(); i += 3)
+        {
+            const size_t left = bytes.size() - i;
+            const uint32_t v = (static_cast<uint32_t>(bytes[i]) << 16) |
+                               (left > 1 ? static_cast<uint32_t>(bytes[i + 1]) << 8 : 0u) |
+                               (left > 2 ? static_cast<uint32_t>(bytes[i + 2]) : 0u);
+            out += alphabet[v >> 18];
+            out += alphabet[(v >> 12) & 63];
+            out += left > 1 ? alphabet[(v >> 6) & 63] : '=';
+            out += left > 2 ? alphabet[v & 63] : '=';
+        }
+        return out;
+    }
+
+    /// @brief La planète en six octets par tuile. Le client reconstruit la grille lui-même, qui ne
+    /// dépend que du rang (web/src/map/geodesicGrid.ts). Entiers petit-boutistes.
+    inline json encodePlanet(const Planet::Planet &planet)
+    {
+        const auto &tiles = planet.tiles();
+        std::vector<uint8_t> biome, elevation, temperature, rainfall;
+        biome.reserve(tiles.size());
+        elevation.reserve(2 * tiles.size());
+        temperature.reserve(tiles.size());
+        rainfall.reserve(2 * tiles.size());
+        auto rounded = [](double value, long low, long high) { return std::clamp(std::lround(value), low, high); };
+        auto push16 = [](std::vector<uint8_t> &out, long value) {
+            const auto bits = static_cast<uint16_t>(value);
+            out.push_back(static_cast<uint8_t>(bits & 0xFF));
+            out.push_back(static_cast<uint8_t>(bits >> 8));
+        };
+        for (const auto &t : tiles)
+        {
+            biome.push_back(static_cast<uint8_t>(t.biome));
+            push16(elevation, rounded(t.elevationKm * 1000.0, -32768, 32767)); // mètres
+            temperature.push_back(static_cast<uint8_t>(static_cast<int8_t>(rounded(t.temperature, -128, 127))));
+            push16(rainfall, rounded(t.rainfall, 0, 65535)); // mm par an
+        }
+        return {{"frequency", planet.settings().frequency},
+                {"tileCount", tiles.size()},
+                {"home", planet.homeTile()},
+                {"biome", base64(biome)},
+                {"elevation", base64(elevation)},
+                {"temperature", base64(temperature)},
+                {"rainfall", base64(rainfall)}};
+    }
+
     /// @brief Une simulation vivante gérée par le daemon : son état réel,
     /// un mutex propre (le fil de tick et les fils de requête client y
     /// accèdent concurremment) et le rythme auquel elle avance seule quand
@@ -178,6 +236,10 @@ namespace Serina::Daemon
     {
         std::unique_ptr<Simulation::UnifiedWorldSimulator> sim;
         std::mutex mutex;
+        /// La planète encodée, calculée à la première demande. Elle ne dépend que de la graine et
+        /// du rang, fixés à la création : sa génération ne bloque donc pas les ticks.
+        std::mutex planetMutex;
+        json planet;
         std::atomic<bool> running{false};
         std::atomic<int> tickIntervalMs{500};
         std::chrono::steady_clock::time_point lastTick{std::chrono::steady_clock::now()};
@@ -190,14 +252,20 @@ namespace Serina::Daemon
     class SimulationRegistry
     {
     public:
-        json create(const std::string &id, uint32_t founderCount, bool hasSeed, uint32_t seed)
+        json create(const std::string &id, uint32_t founderCount, bool hasSeed, uint32_t seed,
+                    int planetFrequency = 16)
         {
+            if (planetFrequency < MIN_PLANET_FREQUENCY || planetFrequency > Planet::MAX_FREQUENCY)
+                return errorJson("planetFrequency must be between " + std::to_string(MIN_PLANET_FREQUENCY) +
+                                 " and " + std::to_string(Planet::MAX_FREQUENCY));
+
             std::lock_guard<std::mutex> lock(registryMutex_);
             if (sims_.count(id))
                 return errorJson("simulation '" + id + "' already exists");
 
             auto managed = std::make_shared<ManagedSimulation>();
             Simulation::WorldSimulationParameters params{};
+            params.planetFrequency = planetFrequency;
             managed->sim = hasSeed
                                ? std::make_unique<Simulation::UnifiedWorldSimulator>(params, seed)
                                : std::make_unique<Simulation::UnifiedWorldSimulator>(params);
@@ -257,6 +325,14 @@ namespace Serina::Daemon
                                                    {"population", managed->sim->getPopulationCount()}});
             }
             return result;
+        }
+
+        /// @brief La simulation elle-même, pour un travail qui ne doit pas bloquer ses ticks.
+        std::shared_ptr<ManagedSimulation> find(const std::string &id)
+        {
+            std::lock_guard<std::mutex> lock(registryMutex_);
+            auto it = sims_.find(id);
+            return it == sims_.end() ? nullptr : it->second;
         }
 
         /// @brief Localise, verrouille et opère sur une simulation ; sinon
@@ -352,7 +428,8 @@ namespace Serina::Daemon
             uint32_t founderCount = request.value("founderCount", 40u);
             bool hasSeed = request.contains("seed");
             uint32_t seed = hasSeed ? request.at("seed").get<uint32_t>() : 0u;
-            result = registry.create(simulationId, founderCount, hasSeed, seed);
+            int planetFrequency = request.value("planetFrequency", 16);
+            result = registry.create(simulationId, founderCount, hasSeed, seed, planetFrequency);
         }
         else if (command == "destroy")
         {
@@ -526,37 +603,21 @@ namespace Serina::Daemon
         }
         else if (command == "planet")
         {
-            result = registry.withSimulation(simulationId, [&](ManagedSimulation &m)
-                                              {
-                // La planète se régénère depuis la graine du monde : rien à sauvegarder.
-                Planet::Planet planet(m.sim->getSeed());
-                json r = successJson();
-                json tiles = json::array();
-                int home = -1;
-                double homeLatitude = 2.0;
-                for (size_t i = 0; i < planet.tiles().size(); ++i)
+            if (auto managed = registry.find(simulationId))
+            {
+                std::lock_guard<std::mutex> lock(managed->planetMutex);
+                if (managed->planet.is_null())
                 {
-                    const auto &t = planet.tiles()[i];
-                    tiles.push_back({t.center[0], t.center[1], t.center[2], static_cast<int>(t.biome), t.elevationKm, t.temperature, t.rainfall});
-                    // La carte actuelle se trouve sur une terre proche de l'équateur, une prairie de préférence.
-                    // Une planète peut n'avoir aucune prairie : toute terre sert alors de repli.
-                    if (!t.water)
-                    {
-                        const double score = std::abs(t.center[1]) + (t.biome == Ecosystem::EnvironmentType::GRASSLAND ? 0.0 : 0.5);
-                        if (score < homeLatitude)
-                        {
-                            homeLatitude = score;
-                            home = static_cast<int>(i);
-                        }
-                    }
+                    // La planète se régénère depuis la graine du monde : rien à sauvegarder.
+                    Planet::Settings settings;
+                    settings.frequency = managed->sim->getParams().planetFrequency;
+                    managed->planet = encodePlanet(Planet::Planet(managed->sim->getSeed(), settings));
                 }
-                json triangles = json::array();
-                for (const auto &tri : planet.triangles())
-                    triangles.push_back({tri[0], tri[1], tri[2]});
-                r["tiles"] = tiles;
-                r["triangles"] = triangles;
-                r["home"] = home;
-                return r; });
+                result = successJson();
+                result.update(managed->planet);
+            }
+            else
+                result = errorJson("simulation '" + simulationId + "' not found");
         }
         else if (command == "ping")
         {

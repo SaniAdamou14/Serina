@@ -7,9 +7,8 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <map>
 #include <queue>
-#include <set>
+#include <unordered_map>
 #include <vector>
 
 /// @file Planet.hpp
@@ -22,6 +21,9 @@
 namespace Serina::Planet
 {
     using Vec3 = std::array<double, 3>;
+
+    /// Rang de grille le plus fin accepté : 2 621 442 tuiles.
+    inline constexpr int MAX_FREQUENCY = 512;
 
     struct Settings
     {
@@ -46,6 +48,7 @@ namespace Serina::Planet
         bool water = false;
         double temperature = 0.0; ///< moyenne annuelle, °C
         double rainfall = 0.0;    ///< mm par an
+        int waterDistance = 0;    ///< tuiles jusqu'à l'eau la plus proche, 0 dans l'eau
         Ecosystem::EnvironmentType biome = Ecosystem::EnvironmentType::GRASSLAND;
     };
 
@@ -55,7 +58,8 @@ namespace Serina::Planet
     public:
         Planet(uint32_t seed, const Settings &settings = {}) : settings_(settings), seed_(seed)
         {
-            buildGrid(std::max(1, settings.frequency));
+            settings_.frequency = std::clamp(settings_.frequency, 1, MAX_FREQUENCY);
+            buildGrid(settings_.frequency);
             generateTerrain();
             generateClimate();
             assignBiomes();
@@ -81,6 +85,28 @@ namespace Serina::Planet
                 }
             }
             return best;
+        }
+
+        /// @brief Tuile de la carte actuelle : une terre près de l'équateur, une prairie de préférence.
+        /// -1 sur un monde sans terre.
+        int homeTile() const
+        {
+            int home = -1;
+            double best = 2.0;
+            for (size_t i = 0; i < tiles_.size(); ++i)
+            {
+                const Tile &t = tiles_[i];
+                if (t.water)
+                    continue;
+                // Une planète peut n'avoir aucune prairie : toute terre sert alors de repli.
+                const double score = std::abs(t.center[1]) + (t.biome == Ecosystem::EnvironmentType::GRASSLAND ? 0.0 : 0.5);
+                if (score < best)
+                {
+                    best = score;
+                    home = static_cast<int>(i);
+                }
+            }
+            return home;
         }
 
         double landShare() const
@@ -118,18 +144,27 @@ namespace Serina::Planet
 
             // Un sommet partagé par plusieurs faces a la même clé entière exacte : poids par sommet
             // d'origine, triés. Aucune comparaison de flottants pour savoir si deux points se confondent.
-            std::map<uint64_t, int> index;
+            // La table n'est jamais parcourue : la numérotation ne dépend que de l'ordre des boucles,
+            // que le client web reproduit (web/src/map/geodesicGrid.ts).
+            const size_t count = static_cast<size_t>(10) * k * k + 2;
+            std::unordered_map<uint64_t, int> index;
+            index.reserve(count);
+            tiles_.reserve(count);
+            triangles_.reserve(2 * count);
+            std::vector<std::array<int, 6>> adjacency;
+            std::vector<uint8_t> degree;
+            adjacency.reserve(count);
+            degree.reserve(count);
+
             auto vertex = [&](int a, int b, int c, int wa, int wb, int wc) {
                 // Seuls les sommets de poids non nul comptent : sur une arête, le troisième sommet
                 // change d'une face à l'autre alors que le point est le même.
-                std::vector<std::pair<int, int>> parts;
-                for (const auto &part : {std::pair<int, int>{a, wa}, std::pair<int, int>{b, wb}, std::pair<int, int>{c, wc}})
-                    if (part.second > 0)
-                        parts.push_back(part);
+                std::array<std::pair<int, int>, 3> parts{{{a, wa}, {b, wb}, {c, wc}}};
                 std::sort(parts.begin(), parts.end());
                 uint64_t key = 0;
                 for (const auto &[v, w] : parts)
-                    key = (key << 16) | (static_cast<uint64_t>(v + 1) << 10 | static_cast<uint64_t>(w));
+                    if (w > 0)
+                        key = (key << 16) | (static_cast<uint64_t>(v + 1) << 10 | static_cast<uint64_t>(w));
                 auto it = index.find(key);
                 if (it != index.end())
                     return it->second;
@@ -139,17 +174,22 @@ namespace Serina::Planet
                 Tile tile;
                 tile.center = normalize(p);
                 tiles_.push_back(tile);
+                adjacency.push_back({});
+                degree.push_back(0);
                 const int id = static_cast<int>(tiles_.size()) - 1;
                 index.emplace(key, id);
                 return id;
             };
 
-            std::vector<std::set<int>> adjacency;
+            auto add = [&](int from, int to) {
+                for (int d = 0; d < degree[from]; ++d)
+                    if (adjacency[from][d] == to)
+                        return;
+                adjacency[from][degree[from]++] = to;
+            };
             auto link = [&](int u, int v) {
-                if (static_cast<int>(adjacency.size()) <= std::max(u, v))
-                    adjacency.resize(std::max(u, v) + 1);
-                adjacency[u].insert(v);
-                adjacency[v].insert(u);
+                add(u, v);
+                add(v, u);
             };
 
             for (const auto &f : faces)
@@ -175,7 +215,10 @@ namespace Serina::Planet
                 }
             }
             for (size_t t = 0; t < tiles_.size(); ++t)
-                tiles_[t].neighbors.assign(adjacency[t].begin(), adjacency[t].end());
+            {
+                std::sort(adjacency[t].begin(), adjacency[t].begin() + degree[t]);
+                tiles_[t].neighbors.assign(adjacency[t].begin(), adjacency[t].begin() + degree[t]);
+            }
         }
 
         /// @brief Bruit de valeur 3D, haché en entiers : identique sur toutes les machines.
@@ -201,10 +244,10 @@ namespace Serina::Planet
             const double c11 = lerp(hashLattice(x, y + 1, z + 1), hashLattice(x + 1, y + 1, z + 1), u);
             return lerp(lerp(c00, c10, v), lerp(c01, c11, v), w);
         }
-        double fbm(Vec3 p) const
+        double fbm(Vec3 p, int octaves) const
         {
             double sum = 0.0, amplitude = 0.5, norm = 0.0;
-            for (int octave = 0; octave < 5; ++octave)
+            for (int octave = 0; octave < octaves; ++octave)
             {
                 sum += amplitude * valueNoise(p);
                 norm += amplitude;
@@ -233,6 +276,10 @@ namespace Serina::Planet
             Det::UniformReal unit(0.0, 1.0);
             const Vec3 arcPole = randomUnit(unit, rng); // le continent suit le grand cercle de ce pôle
             const Vec3 arcMiddle = randomUnit(unit, rng);
+            // Une grille plus fine montre des côtes plus découpées : une octave de plus par doublement.
+            int octaves = 5;
+            for (int frequency = 32; frequency <= settings_.frequency; frequency *= 2)
+                ++octaves;
             std::vector<double> score(tiles_.size());
             for (size_t i = 0; i < tiles_.size(); ++i)
             {
@@ -240,8 +287,8 @@ namespace Serina::Planet
                 const double band = 1.0 - std::min(1.0, std::abs(dot(p, arcPole)) / 0.32);
                 // Un arc et non un anneau : il s'efface du côté opposé.
                 const double arc = band * std::clamp(0.65 + dot(p, arcMiddle), 0.0, 1.0);
-                const double noise = fbm({p[0] * 2.2 + 3.0, p[1] * 2.2 + 7.0, p[2] * 2.2 + 1.0});
-                const double detail = fbm({p[0] * 6.0, p[1] * 6.0, p[2] * 6.0});
+                const double noise = fbm({p[0] * 2.2 + 3.0, p[1] * 2.2 + 7.0, p[2] * 2.2 + 1.0}, octaves);
+                const double detail = fbm({p[0] * 6.0, p[1] * 6.0, p[2] * 6.0}, octaves);
                 score[i] = 0.75 * arc + 0.9 * noise + 0.25 * detail;
             }
             // Niveau de la mer choisi pour obtenir la part de terres voulue.
@@ -284,9 +331,12 @@ namespace Serina::Planet
                     }
             }
 
+            // L'éloignement de la mer se compte en distance, pas en tuiles : 5 tuiles au rang 16.
+            const double inlandReach = 5.0 * (settings_.frequency / 16.0);
             for (size_t i = 0; i < tiles_.size(); ++i)
             {
                 Tile &t = tiles_[i];
+                t.waterDistance = std::max(0, distance[i]);
                 const double lat = std::abs(t.center[1]); // sinus de la latitude
                 const double cooling = 0.45 * lat + 0.55 * lat * lat;
                 t.temperature = settings_.equatorTemperature - (settings_.equatorTemperature - settings_.poleTemperature) * cooling -
@@ -294,12 +344,13 @@ namespace Serina::Planet
                 // Bandes de pluie de la circulation atmosphérique : humide à l'équateur, sèche vers 30°,
                 // de nouveau humide aux latitudes moyennes, sèche aux pôles. Repères en sinus de latitude.
                 const double band = lat < 0.25 ? 1.25 - lat : lat < 0.55 ? 1.0 - 1.6 * (lat - 0.25) : lat < 0.85 ? 0.52 + 1.2 * (lat - 0.55) : 0.88 - 2.5 * (lat - 0.85);
-                const double inland = distance[i] < 0 ? 1.0 : Det::exp(-distance[i] / 5.0);
+                const double inland = distance[i] < 0 ? 1.0 : Det::exp(-distance[i] / inlandReach);
                 t.rainfall = t.water ? 0.0 : std::max(40.0, 2400.0 * std::max(0.15, band) * (0.35 + 0.65 * inland));
             }
         }
 
-        /// @brief Biome tiré du climat ; une étendue d'eau de 15 tuiles ou moins est un lac (règle de RimWorld).
+        /// @brief Biome tiré du climat. Les petites étendues d'eau sont des lacs : 15 tuiles ou moins au
+        /// rang 16 (règle de RimWorld), la même surface aux autres rangs.
         void assignBiomes()
         {
             std::vector<int> component(tiles_.size(), -1);
@@ -328,15 +379,18 @@ namespace Serina::Planet
             }
 
             using Biome = Ecosystem::EnvironmentType;
+            const int k = settings_.frequency;
+            const size_t lakeLimit = std::max<size_t>(1, static_cast<size_t>(15) * k * k / 256);
+            const int coastWidth = std::max(1, k / 16);
             for (size_t i = 0; i < tiles_.size(); ++i)
             {
                 Tile &t = tiles_[i];
                 if (t.water)
                 {
-                    t.biome = componentSize[component[i]] <= 15 ? Biome::FRESHWATER : Biome::OCEAN;
+                    t.biome = componentSize[component[i]] <= lakeLimit ? Biome::FRESHWATER : Biome::OCEAN;
                     continue;
                 }
-                const bool coastal = std::any_of(t.neighbors.begin(), t.neighbors.end(), [&](int n) { return tiles_[n].water; });
+                const bool coastal = t.waterDistance >= 1 && t.waterDistance <= coastWidth;
                 if (t.temperature < -5.0)
                     t.biome = Biome::ARCTIC;
                 else if (t.elevationKm > 2.6)
