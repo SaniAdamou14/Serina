@@ -23,6 +23,7 @@ uniform sampler2DArray uNormals;
 uniform sampler2D uCells;    // r : couche du biome de chaque case (0-255)
 uniform sampler2D uOverlay;  // calque de données par case, transparent si inactif
 uniform sampler2D uWeather;  // r : pluie, g : feu, b : trace d'incendie, a : neige
+uniform highp sampler2D uNoise; // valeurs aléatoires du bruit (NOISE dans shore.ts)
 uniform vec2 uGrid;
 uniform float uCellSize;
 uniform float uTime;
@@ -30,21 +31,16 @@ uniform vec2 uSelectedCell;  // -1 si aucune
 
 const int WATER_FRESH = 7;
 const int WATER_OCEAN = 8;
+const int WETLAND = 3;
 const float TEXTURE_WORLD_SIZE = 7.0;
 const vec3 SUN = normalize(vec3(-0.45, -0.55, 0.70));
 
-float hash(vec2 p) {
-  p = fract(p * vec2(127.1, 311.7));
-  p += dot(p, p + 34.23);
-  return fract(p.x * p.y);
-}
-
+// Bruit de valeur lu dans une texture : une lecture au lieu de quatre hachages, et les mêmes
+// valeurs que shore.ts, qui pose les créatures du bon côté du rivage.
 float valueNoise(vec2 p) {
-  vec2 i = floor(p);
   vec2 f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+  return textureLod(uNoise, (floor(p) + u + 0.5) / 256.0, 0.0).r;
 }
 
 float fbm(vec2 p) {
@@ -169,6 +165,22 @@ void main() {
     float ash = weather.b * smoothstep(0.25, 0.6, fbm(p * 0.6 + 13.0) + weather.b * 0.35);
     color = mix(color, vec3(0.075, 0.066, 0.06), ash * 0.85);
     color += vec3(0.55, 0.2, 0.03) * weather.g * (0.35 + 0.55 * fbm(p * 0.9 + uTime * 0.7));
+  }
+
+  // Les marécages sont semés de mares : les poissons qui y vivent y nagent.
+  float marsh = 0.0;
+  for (int i = 0; i < 4; i++) if (layers[i] == WETLAND) marsh += weights[i];
+  if (marsh > 0.55 && waterField < 0.5) {
+    float depth = fbm(p * 0.2 + 61.0);
+    float edge = max(0.004, length(dx) * 0.08);
+    float pool = smoothstep(0.5 - edge, 0.5 + edge, depth) * smoothstep(0.55, 0.65, marsh);
+    if (pool > 0.0) {
+      float spec;
+      vec3 shallow = waterColor(WATER_FRESH, p, 0.0, spec);
+      // Eau peu profonde et trouble, bordée de vase.
+      vec3 water = mix(vec3(0.10, 0.20, 0.17), shallow, 0.5) + vec3(spec);
+      color = mix(color, mix(color * 0.55, water, smoothstep(0.5, 0.528, depth)), pool);
+    }
   }
 
   if (waterField > 0.0) {

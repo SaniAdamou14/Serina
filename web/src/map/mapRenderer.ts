@@ -1,6 +1,7 @@
 import { ATLAS_COLUMNS, ATLAS_ROWS, buildCreatureAtlas, creatureFrame, furFrame, hasFur, RING_FRAME, SHADOW_FRAME } from './creatureAtlas';
 import { buildPropAtlas, PROP_COLUMNS, PROP_ROWS, PropFrame } from './propAtlas';
 import { CREATURE_FRAGMENT, CREATURE_VERTEX, TERRAIN_FRAGMENT, TERRAIN_VERTEX, WEATHER_FRAGMENT } from './shaders';
+import { habitatOf, NOISE, NOISE_SIZE, Shore } from './shore';
 import type { ViewBox } from '../utils/mapCamera';
 
 /** Couches de sol, dans l'ordre de leurs textures ; 7 et 8 sont l'eau, dessinée par le shader. */
@@ -150,10 +151,12 @@ export class MapRenderer {
   private flameBuffer!: WebGLBuffer;
   private weatherProgram!: WebGLProgram;
   private weatherTexture!: WebGLTexture;
+  private noiseTexture!: WebGLTexture;
   private cellTexture!: WebGLTexture;
   private overlayTexture!: WebGLTexture;
 
   private world: MapWorld | null = null;
+  private shore: Shore | null = null;
   private overlay: Uint8Array | null = null;
   private view: ViewBox = { x: 0, y: 0, w: 1, h: 1 };
   private selectedCell: [number, number] = [-1, -1];
@@ -288,6 +291,12 @@ export class MapRenderer {
     this.cellTexture = this.dataTexture(1, 1, new Uint8Array([0, 0, 0, 255]));
     this.overlayTexture = this.dataTexture(1, 1, new Uint8Array([0, 0, 0, 0]));
     this.weatherTexture = this.dataTexture(1, 1, new Uint8Array([0, 0, 0, 0]));
+    // Le bruit du terrain : répété, et interpolé entre ses valeurs.
+    this.noiseTexture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, this.noiseTexture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, NOISE_SIZE, NOISE_SIZE, 0, gl.RED, gl.UNSIGNED_BYTE, NOISE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
     this.colorArray = await this.loadLayerArray('color');
     this.normalArray = await this.loadLayerArray('normal');
@@ -372,6 +381,7 @@ export class MapRenderer {
 
   setWorld(world: MapWorld) {
     this.world = world;
+    this.shore = new Shore(world);
     const pixels = new Uint8Array(world.gridWidth * world.gridHeight * 4);
     world.layers.forEach((layer, i) => {
       pixels[i * 4] = layer;
@@ -403,9 +413,18 @@ export class MapRenderer {
     this.selectedId = individualId;
   }
 
+  /** La position dessinée : poissons dans l'eau dessinée, animaux terrestres sur la terre. */
+  private place<T extends { x: number; y: number; biologicalType: number }>(creature: T): T {
+    const habitat = habitatOf(creature.biologicalType);
+    if (!this.shore || !habitat) return creature;
+    const [x, y] = this.shore.settle(creature.x, creature.y, habitat);
+    return x === creature.x && y === creature.y ? creature : { ...creature, x, y };
+  }
+
   setCreatures(unsorted: MapCreature[]) {
     // Les créatures du bas passent devant celles du haut.
-    const creatures = [...unsorted].sort((a, b) => a.y - b.y);
+    const creatures = unsorted.map((c) => this.place(c)).sort((a, b) => a.y - b.y);
+    const halfWidth = this.world ? (this.world.gridWidth * this.world.cellSize) / 2 : Infinity;
     const now = performance.now();
     const t = this.interpolation(now);
 
@@ -430,10 +449,12 @@ export class MapRenderer {
       const before = this.creatures[old];
       const x = this.fromX[old] + (before.x - this.fromX[old]) * t;
       const y = this.fromY[old] + (before.y - this.fromY[old]) * t;
-      fromX[i] = x;
-      fromY[i] = y;
       const dx = c.x - x;
-      facing[i] = Math.abs(dx) > 1e-3 ? Math.sign(dx) : this.facing[old];
+      // Passage du bord est-ouest : on saute, au lieu de traverser toute la carte.
+      const wrapped = Math.abs(dx) > halfWidth;
+      fromX[i] = wrapped ? c.x : x;
+      fromY[i] = wrapped ? c.y : y;
+      facing[i] = !wrapped && Math.abs(dx) > 1e-3 ? Math.sign(dx) : this.facing[old];
     }
 
     if (this.lastSnapshotMs > 0) {
@@ -577,7 +598,8 @@ export class MapRenderer {
     const gl = this.gl;
     const flesh: number[] = [];
     const bones: number[] = [];
-    for (const c of corpses) {
+    for (const corpse of corpses) {
+      const c = this.place(corpse);
       const half = 0.7 + c.sizeScale * 1.1;
       const flip = c.id % 2 === 0 ? 1 : -1;
       if (c.eaten || c.age > FLESH_LIFETIME_TICKS) {
@@ -742,6 +764,7 @@ export class MapRenderer {
     bind(2, gl.TEXTURE_2D, this.cellTexture, 'uCells');
     bind(3, gl.TEXTURE_2D, this.overlayTexture, 'uOverlay');
     bind(4, gl.TEXTURE_2D, this.weatherTexture, 'uWeather');
+    bind(5, gl.TEXTURE_2D, this.noiseTexture, 'uNoise');
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 
