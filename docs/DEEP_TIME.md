@@ -6,9 +6,10 @@ d'intelligence. Ce document décrit comment ; presque rien n'est encore codé.
 
 ## Où en est le moteur
 
-Sur la carte : saisons, époques climatiques (jusqu'à ±8 °C tous les 30 000 ticks), orages qui se déplacent et
+Le relief de la planète naît de plaques tectoniques, encore fixes, avec des vents, une ombre des pluies, des rivières
+et des lacs (voir [PLANET_DESIGN.md](PLANET_DESIGN.md)). Sur la carte : saisons, époques climatiques (jusqu'à ±8 °C tous les 30 000 ticks), orages qui se déplacent et
 incendies que la foudre allume ; le joueur peut en plus déclencher orage, feu, météorite, changement de climat et ajout
-d'espèces. Il n'y a **ni plaques, ni glaciers, ni niveau de la mer, ni volcans**. Chaque espèce a un petit réseau de
+d'espèces. Il n'y a **ni dérive des plaques, ni glaciers, ni niveau de la mer variable, ni volcans**. Chaque espèce a un petit réseau de
 neurones qui évolue et guide déplacement, chasse, fuite et cueillette ; le trait « intelligence » du génome se transmet
 mais n'a ni effet ni coût, et il n'y a pas de culture.
 
@@ -16,8 +17,8 @@ mais n'a ni effet ni coût, et il n'y a pas de culture.
 
 La planète garde un **état** que le temps modifie : les plaques (leur croûte et leur rotation), l'altitude, la glace, le
 CO2 et le niveau de la mer. L'eau, la température, la pluie, les rivières et les biomes se **recalculent** depuis cet
-état. La géologie n'a qu'à faire évoluer l'état ; le climat et la vie suivent. C'est pourquoi le relief doit naître des
-plaques dès la prochaine étape.
+état. La géologie n'a qu'à faire évoluer l'état ; le climat et la vie suivent. C'est pourquoi le relief naît déjà des
+plaques : la dérive n'aura qu'à les faire tourner.
 
 ## Deux horloges
 
@@ -72,8 +73,8 @@ est consigné, avec ses causes, et les âges prennent un nom d'après ce qui s'y
 
 ## Ordre de travail
 
-1. Planète vaste (taille réglable, affichage à toute échelle).
-2. Relief né des plaques, rivières, vents et pluie, construit pour pouvoir bouger.
+1. Planète vaste (taille réglable, affichage à toute échelle). **Fait.**
+2. Relief né des plaques, rivières, vents et pluie, construit pour pouvoir bouger. **Fait.**
 3. Métapopulation, validée contre le moteur individuel sur une même tuile.
 4. La planète vivante sur le globe : lecture, pause, répartition des espèces.
 5. Temps profond : dérive, érosion, climat long, glaciers, mer, volcans, météorites.
