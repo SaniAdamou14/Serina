@@ -8,7 +8,7 @@
  */
 import { buildGeodesicGrid, CHUNK_COUNT, GeodesicGrid, neighborsOf, samplesIn } from './geodesicGrid'
 
-/** La réponse de la commande `planet` du moteur (protocole 9). */
+/** La réponse de la commande `planet` du moteur (protocole 10). */
 export interface PlanetPayload {
   frequency: number
   tileCount: number
@@ -19,6 +19,9 @@ export interface PlanetPayload {
   elevation: string
   temperature: string
   rainfall: string
+  river: string
+  downstream: string
+  plate: string
 }
 
 export interface PlanetTiles {
@@ -32,7 +35,16 @@ export interface PlanetTiles {
   temperature: Int8Array
   /** mm par an */
   rainfall: Uint16Array
+  /** 0 sans rivière, puis 1 à 255 selon le débit */
+  river: Uint8Array
+  /** Rang de la voisine où s'écoule l'eau, 255 sans */
+  downstream: Uint8Array
+  /** Plaque dans les 5 bits bas, frontière au-dessus : voir BOUNDARY_NAMES */
+  plate: Uint8Array
 }
+
+/** Frontières de plaques, dans l'ordre du moteur (Planet::Boundary). */
+export const BOUNDARY_NAMES = ['', 'convergente', 'divergente', 'coulissante']
 
 export interface PlanetLevel {
   frequency: number
@@ -68,7 +80,10 @@ export function decodePlanet(payload: PlanetPayload): PlanetTiles {
   const elevation = fromBase64(payload.elevation)
   const temperature = fromBase64(payload.temperature)
   const rainfall = fromBase64(payload.rainfall)
-  if (biome.byteLength !== count || temperature.byteLength !== count || elevation.byteLength !== 2 * count || rainfall.byteLength !== 2 * count)
+  const river = fromBase64(payload.river)
+  const downstream = fromBase64(payload.downstream)
+  const plate = fromBase64(payload.plate)
+  if ([biome, temperature, river, downstream, plate].some((a) => a.byteLength !== count) || elevation.byteLength !== 2 * count || rainfall.byteLength !== 2 * count)
     throw new Error('La planète reçue est incomplète.')
   const tiles: PlanetTiles = {
     frequency: payload.frequency,
@@ -77,7 +92,10 @@ export function decodePlanet(payload: PlanetPayload): PlanetTiles {
     biome: new Uint8Array(biome.buffer),
     elevation: new Int16Array(count),
     temperature: new Int8Array(temperature.buffer),
-    rainfall: new Uint16Array(count)
+    rainfall: new Uint16Array(count),
+    river: new Uint8Array(river.buffer),
+    downstream: new Uint8Array(downstream.buffer),
+    plate: new Uint8Array(plate.buffer)
   }
   for (let i = 0; i < count; i++) {
     tiles.elevation[i] = elevation.getInt16(2 * i, true)
@@ -226,13 +244,14 @@ export function nearestTile(level: PlanetLevel, p: ArrayLike<number>, start = 0)
 
 /**
  * Attributs de chaque tuile du rang le plus fin, en RGBA8 : biome, hauteur (terre : 0 à 5 km,
- * eau : profondeur de 0 à 4 km) et ombrage du relief, éclairé depuis le nord-ouest.
+ * eau : profondeur de 0 à 4 km), ombrage du relief, éclairé depuis le nord-ouest, et plaque.
  */
 export function tileTexture(tiles: PlanetTiles, grid: GeodesicGrid, neighbors: Int32Array) {
   const height = Math.ceil(tiles.count / TEXTURE_WIDTH)
   const pixels = new Uint8Array(4 * TEXTURE_WIDTH * height)
   const c = grid.centers
-  const land = (i: number) => (WATER_BIOMES.has(tiles.biome[i]) ? 0 : Math.max(0, tiles.elevation[i]))
+  // La mer est plate ; un lac a sa propre altitude.
+  const land = (i: number) => (tiles.biome[i] === 3 ? 0 : Math.max(0, tiles.elevation[i]))
   for (let i = 0; i < tiles.count; i++) {
     const water = WATER_BIOMES.has(tiles.biome[i])
     const level = water ? -tiles.elevation[i] / 4000 : tiles.elevation[i] / 5000
@@ -260,13 +279,74 @@ export function tileTexture(tiles: PlanetTiles, grid: GeodesicGrid, neighbors: I
     pixels[at] = tiles.biome[i]
     pixels[at + 1] = Math.round(255 * Math.max(0, Math.min(1, level)))
     pixels[at + 2] = Math.round(255 * Math.max(0, Math.min(1, shade)))
-    pixels[at + 3] = 255
+    pixels[at + 3] = tiles.plate[i] & 31
   }
   return { pixels, width: TEXTURE_WIDTH, height }
 }
 
+/** Flottants par ruban : départ, arrivée, largeur (0 à 1) et couleur (0 rivière, puis la frontière). */
+export const SEGMENT_FLOATS = 8
+
+/**
+ * Chaque rivière va du centre de sa tuile à celui de la tuile qui la reçoit. Quand c'est de l'eau,
+ * elle s'arrête au rivage, à mi-chemin ; d'un lac, elle sort par la rive.
+ */
+export function riverSegments(tiles: PlanetTiles, grid: GeodesicGrid, neighbors: Int32Array): Float32Array {
+  const c = grid.centers
+  const water = (i: number) => WATER_BIOMES.has(tiles.biome[i])
+  const centre = (i: number) => [c[3 * i], c[3 * i + 1], c[3 * i + 2]]
+  const shore = (a: number, b: number) => {
+    const middle = centre(a).map((x, axis) => x + c[3 * b + axis])
+    const length = Math.hypot(...middle)
+    return middle.map((x) => x / length)
+  }
+  const segments: number[] = []
+  for (let i = 0; i < tiles.count; i++) {
+    if (tiles.downstream[i] === 255) continue
+    const to = neighbors[6 * i + tiles.downstream[i]]
+    if (!water(i) && tiles.river[i] > 0)
+      segments.push(...centre(i), ...(water(to) ? shore(i, to) : centre(to)), tiles.river[i] / 255, 0)
+    else if (water(i) && !water(to) && tiles.river[to] > 0)
+      segments.push(...shore(i, to), ...centre(to), tiles.river[to] / 255, 0)
+  }
+  return new Float32Array(segments)
+}
+
+/** Les bords communs à deux plaques : le côté d'hexagone entre deux tuiles de plaques différentes. */
+export function boundarySegments(tiles: PlanetTiles, grid: GeodesicGrid): Float32Array {
+  const { triangles, centers } = grid
+  const corner = (t: number) => {
+    const a = 3 * triangles[3 * t], b = 3 * triangles[3 * t + 1], d = 3 * triangles[3 * t + 2]
+    const x = centers[a] + centers[b] + centers[d]
+    const y = centers[a + 1] + centers[b + 1] + centers[d + 1]
+    const z = centers[a + 2] + centers[b + 2] + centers[d + 2]
+    const length = Math.hypot(x, y, z)
+    return [x / length, y / length, z / length]
+  }
+  const segments: number[] = []
+  const first = new Map<number, number>()
+  for (let t = 0; t < triangles.length / 3; t++) {
+    for (let k = 0; k < 3; k++) {
+      const a = triangles[3 * t + k], b = triangles[3 * t + ((k + 1) % 3)]
+      if ((tiles.plate[a] & 31) === (tiles.plate[b] & 31)) continue
+      const key = Math.min(a, b) * tiles.count + Math.max(a, b)
+      const other = first.get(key)
+      if (other === undefined) {
+        first.set(key, t)
+        continue
+      }
+      // La plus marquée des deux tuiles : convergente avant divergente avant coulissante.
+      const kind = Math.min(tiles.plate[a] >> 5 || 3, tiles.plate[b] >> 5 || 3)
+      segments.push(...corner(other), ...corner(t), 1, kind)
+    }
+  }
+  return new Float32Array(segments)
+}
+
 export interface PreparedPlanet {
   tiles: PlanetTiles
+  rivers: Float32Array
+  boundaries: Float32Array
   /** Du plus fin au plus grossier */
   levels: PlanetLevel[]
   texture: { pixels: Uint8Array; width: number; height: number }
@@ -278,5 +358,12 @@ export function preparePlanet(payload: PlanetPayload): PreparedPlanet {
   const fine = buildGeodesicGrid(tiles.frequency)
   if (fine.count !== tiles.count) throw new Error(`Planète incohérente : ${tiles.count} tuiles au rang ${tiles.frequency}`)
   const levels = levelFrequencies(tiles.frequency).map((frequency) => buildLevel(fine, frequency))
-  return { tiles, levels, texture: tileTexture(tiles, fine, levels[0].neighbors) }
+  const neighbors = levels[0].neighbors
+  return {
+    tiles,
+    levels,
+    texture: tileTexture(tiles, fine, neighbors),
+    rivers: riverSegments(tiles, fine, neighbors),
+    boundaries: boundarySegments(tiles, fine)
+  }
 }
