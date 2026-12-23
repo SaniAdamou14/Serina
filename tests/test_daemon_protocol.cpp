@@ -672,19 +672,19 @@ TEST_CASE("planet sends a few bytes per tile, at the size chosen at creation", "
     Daemon::handleCommand(registry, makeRequest("create", "sim-p", {{"founderCount", 5}, {"seed", 9}}));
     Daemon::handleCommand(registry, makeRequest("create", "sim-big", {{"founderCount", 5}, {"seed", 9}, {"planetFrequency", 64}}));
 
-    auto small = Daemon::handleCommand(registry, makeRequest("planet", "sim-p", {}));
-    REQUIRE(small["status"] == "success");
-    REQUIRE(small["frequency"] == 16);
-    REQUIRE(small["tileCount"] == 2562);
-    REQUIRE(small["home"].get<int>() >= 0);
+    auto coarse = Daemon::handleCommand(registry, makeRequest("planet", "sim-p", {}));
+    REQUIRE(coarse["status"] == "success");
+    REQUIRE(coarse["frequency"] == 16);
+    REQUIRE(coarse["tileCount"] == 2562);
+    REQUIRE(coarse["home"].get<int>() >= 0);
     // Base64 : 4 caractères pour 3 octets, complétés à un multiple de 4.
-    REQUIRE(small["biome"].get<std::string>().size() == (2562 + 2) / 3 * 4);
-    REQUIRE(small["elevation"].get<std::string>().size() == (2 * 2562 + 2) / 3 * 4);
+    REQUIRE(coarse["biome"].get<std::string>().size() == (2562 + 2) / 3 * 4);
+    REQUIRE(coarse["elevation"].get<std::string>().size() == (2 * 2562 + 2) / 3 * 4);
 
-    auto big = Daemon::handleCommand(registry, makeRequest("planet", "sim-big", {}));
-    REQUIRE(big["tileCount"] == 10 * 64 * 64 + 2);
+    auto fine = Daemon::handleCommand(registry, makeRequest("planet", "sim-big", {}));
+    REQUIRE(fine["tileCount"] == 10 * 64 * 64 + 2);
     // La même graine donne la même planète à tous les appels.
-    REQUIRE(Daemon::handleCommand(registry, makeRequest("planet", "sim-big", {}))["biome"] == big["biome"]);
+    REQUIRE(Daemon::handleCommand(registry, makeRequest("planet", "sim-big", {}))["biome"] == fine["biome"]);
 
     auto saved = Daemon::handleCommand(registry, makeRequest("save", "sim-big", {}));
     REQUIRE(saved["snapshot"]["params"]["planetFrequency"] == 64);
