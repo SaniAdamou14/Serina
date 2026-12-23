@@ -8,6 +8,7 @@
 // individual rather than per aggregate species.
 
 #include "DeterministicRandom.hpp"
+#include "Energetics.hpp"
 #include "Region.hpp"
 #include "Habitat.hpp"
 #include "PopulationManager.hpp"
@@ -763,6 +764,15 @@ namespace Serina::Simulation
 
         uint32_t getGeneration() const { return generation_; }
         size_t getPopulationCount() const { return population_.size(); }
+
+        /// @brief Les individus vivants, pour la mesure (bancs, tests).
+        const std::vector<Evolution::Organism> &organisms() const { return population_; }
+
+        /// @brief Impose le milieu d'une case : sert à simuler une tuile de la planète.
+        void setEnvironment(int gx, int gy, Ecosystem::EnvironmentType type)
+        {
+            grid_.at(gx, gy).environmentType = type;
+        }
         const Spatial::RegionGrid &getGrid() const { return grid_; }
         uint32_t getSeed() const { return seed_; }
         const WorldSimulationParameters &getParams() const { return params_; }
@@ -1013,7 +1023,7 @@ namespace Serina::Simulation
         std::set<uint64_t> struckThisTick_;        ///< tués par une catastrophe pendant ce tick
         std::vector<Intervention> interventions_;
         /// Énergie que contient un corps par unité de taille.
-        static constexpr double BODY_ENERGY_PER_SIZE = 30.0;
+        static constexpr double BODY_ENERGY_PER_SIZE = Energetics::BODY_ENERGY_PER_SIZE;
         /// À 1 % de décomposition par tick, il ne reste presque rien d'un cadavre après 300 ticks.
         static constexpr uint32_t CORPSE_VISIBLE_TICKS = 300;
         static constexpr size_t MAX_VISIBLE_CORPSES = 1500;
@@ -1462,15 +1472,14 @@ namespace Serina::Simulation
 
                 if (params_.climateCostRate > 0.0 && localEnv)
                 {
-                    double mismatch = normalizeTrait(Genetics::TraitType::RESISTANCE, organism.getGenome().getTrait(Genetics::TraitType::RESISTANCE)) -
-                                      localEnv->pressures.climaticStress;
-                    organism.setEnergy(organism.getEnergy() - params_.climateCostRate * mismatch * mismatch);
+                    const double resistance = normalizeTrait(Genetics::TraitType::RESISTANCE, organism.getGenome().getTrait(Genetics::TraitType::RESISTANCE));
+                    organism.setEnergy(organism.getEnergy() - Energetics::climateCost(params_.climateCostRate, resistance, localEnv->pressures.climaticStress));
                 }
 
                 if (params_.thermalCostRate > 0.0 && localEnv)
                 {
-                    double gap = organism.getGenome().getTrait(Genetics::TraitType::INSULATION) - Habitat::idealInsulation(cellTemperature(gx, gy));
-                    organism.setEnergy(organism.getEnergy() - params_.thermalCostRate * gap * gap);
+                    const double insulation = organism.getGenome().getTrait(Genetics::TraitType::INSULATION);
+                    organism.setEnergy(organism.getEnergy() - Energetics::thermalCost(params_.thermalCostRate, insulation, Habitat::idealInsulation(cellTemperature(gx, gy))));
                 }
 
                 if (params_.sizeCostRate > 0.0)
@@ -1570,21 +1579,20 @@ namespace Serina::Simulation
                         continue; // un semblable, pas une proie
 
                     const auto trait = [](const Evolution::Organism &o, Genetics::TraitType type) { return normalizeTrait(type, o.getGenome().getTrait(type)); };
-                    const double attack = 0.45 * trait(predator, Genetics::TraitType::AGGRESSION) + 0.30 * trait(predator, Genetics::TraitType::SIZE) + 0.25 * trait(predator, Genetics::TraitType::VISION_RANGE);
-                    const double defense = std::max(trait(prey, Genetics::TraitType::SPEED), trait(prey, Genetics::TraitType::RESISTANCE));
+                    const double attack = Energetics::attack(trait(predator, Genetics::TraitType::AGGRESSION), trait(predator, Genetics::TraitType::SIZE), trait(predator, Genetics::TraitType::VISION_RANGE));
+                    const double defense = Energetics::defense(trait(prey, Genetics::TraitType::SPEED), trait(prey, Genetics::TraitType::RESISTANCE));
                     double evasion = 0.0;
                     auto preyOutputs = latestBrainOutputs_.find(prey.getId());
                     if (preyOutputs != latestBrainOutputs_.end() && preyOutputs->second.size() > WorldSimulationParameters::OUTPUT_EVASION_EFFORT)
                         evasion = preyOutputs->second[WorldSimulationParameters::OUTPUT_EVASION_EFFORT] * WorldSimulationParameters::MAX_PERSONAL_EVASION_CHANCE;
-                    const double success = std::clamp(0.5 + attack - defense, 0.05, 0.95) * (1.0 - evasion);
+                    const double success = Energetics::huntSuccess(attack, defense, evasion);
                     if (roll(rng_) >= success)
                         continue;
 
                     // Le prédateur mange le corps : réserves de la proie, et chair selon sa taille.
                     lifeEvents_.predationKills++;
                     lifeEvents_.predationTransfers++;
-                    const double body = BODY_ENERGY_PER_SIZE * prey.getGenome().getTrait(Genetics::TraitType::SIZE);
-                    predator.setEnergy(predator.getEnergy() + (prey.getEnergy() + body) * 0.5);
+                    predator.setEnergy(predator.getEnergy() + Energetics::huntGain(prey.getEnergy(), prey.getGenome().getTrait(Genetics::TraitType::SIZE)));
                     killedThisTick_.insert(prey.getId());
                     prey.setAlive(false);
                 }
@@ -1594,7 +1602,7 @@ namespace Serina::Simulation
         /// @brief Rendement d'un régime pour la part donnée : le généraliste paie son manque de spécialisation.
         double dietEfficiency(double share) const
         {
-            return (1.0 - params_.dietSpecialization) * share + params_.dietSpecialization * share * share;
+            return Energetics::dietEfficiency(params_.dietSpecialization, share);
         }
 
         double plantCapacity(int gx, int gy) const
@@ -1656,20 +1664,11 @@ namespace Serina::Simulation
             const auto *env = environments_.getEnvironment(grid_.at(gx, gy).environmentType);
             if (!env)
                 return 1.0;
-            const double temperature = cellTemperature(gx, gy);
-            const double fromHeat = 1.0 / (1.0 + Det::exp(1.315 - 0.119 * temperature));
-            double fromRain = 1.0;
-            if (!isWaterCell(gx, gy))
-            {
-                // L'humidité du sol vaut 0,5 en année normale : plus humide, plus de pluie utile.
-                const size_t cell = static_cast<size_t>(gy) * grid_.getWidth() + gx;
-                const double wetness = moisture_.empty() ? 0.5 : moisture_[cell];
-                fromRain = 1.0 - Det::exp(-0.000664 * env->climate.precipitation * (0.5 + wetness));
-            }
-            constexpr double REFERENCE = 0.485; // 1 - exp(-0.664) : la pluie limite à 20 °C sous 1000 mm
-            // Il ne pousse plus rien dans une terre gelée.
-            const double thaw = std::clamp((temperature + 5.0) / 10.0, 0.0, 1.0);
-            return std::min(fromHeat, fromRain) / REFERENCE * thaw;
+            const bool water = isWaterCell(gx, gy);
+            // L'humidité du sol vaut 0,5 en année normale : plus humide, plus de pluie utile.
+            const size_t cell = static_cast<size_t>(gy) * grid_.getWidth() + gx;
+            const double wetness = water || moisture_.empty() ? 0.5 : moisture_[cell];
+            return Energetics::plantGrowth(cellTemperature(gx, gy), env->climate.precipitation, wetness, water);
         }
 
         /// @brief Assez de combustible pour brûler : une quantité réelle, pas une part de ce que
@@ -1991,7 +1990,7 @@ namespace Serina::Simulation
                                                    parent2.getGenome().getTrait(Genetics::TraitType::REPRODUCTION_RATE));
                         const int litter = 1 + static_cast<int>(rate * params_.litterScale + crossoverChance(rng_));
                         // Un seul petit part avec 40 d'énergie ; une portée partage un peu plus.
-                        const double childEnergy = 40.0 * 1.5 / (litter + 0.5);
+                        const double childEnergy = Energetics::childEnergy(litter);
                         int born = 0;
                         for (int k = 0; k < litter; ++k)
                         {
@@ -2004,7 +2003,7 @@ namespace Serina::Simulation
                         }
                         if (born > 0)
                         {
-                            const double cost = 30.0 + 6.0 * (born - 1);
+                            const double cost = Energetics::parentCost(born);
                             parent1.setEnergy(parent1.getEnergy() - cost);
                             parent2.setEnergy(parent2.getEnergy() - cost);
                         }
