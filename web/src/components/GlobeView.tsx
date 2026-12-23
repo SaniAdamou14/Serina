@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { apiService } from '@services/ApiService'
 import { BIOME_NAMES, GlobeRenderer } from '../map/globeRenderer'
-import { PlanetPayload, PreparedPlanet, WATER_BIOMES } from '../map/planetMesh'
+import { BOUNDARY_NAMES, PlanetPayload, PreparedPlanet, WATER_BIOMES } from '../map/planetMesh'
 import type { PlanetWorkerReply } from '../map/planetWorker'
 
 interface GlobeViewProps {
@@ -51,6 +51,7 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
   const [error, setError] = useState<string | null>(null)
   const [selected, setSelected] = useState<number | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  const [plates, setPlates] = useState(false)
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const readout = useRef<HTMLDivElement>(null)
   const marker = useRef<HTMLDivElement>(null)
@@ -93,6 +94,9 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
     renderer.current?.setSelection(selected)
   }, [selected, canvas])
   useEffect(() => {
+    renderer.current?.setPlates(plates)
+  }, [plates, canvas])
+  useEffect(() => {
     if (season !== undefined) renderer.current?.setSeason(season)
   }, [season, canvas])
 
@@ -127,7 +131,14 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
     const water = WATER_BIOMES.has(t.biome[tile])
     const parts = [BIOME_NAMES[t.biome[tile]] ?? 'Inconnu', `${t.temperature[tile]} °C en moyenne`]
     if (!water) parts.push(`${t.rainfall[tile]} mm de pluie par an`, `${t.elevation[tile]} m d'altitude`)
-    else parts.push(`${-t.elevation[tile]} m de fond`)
+    // Un lac a son altitude de surface ; la mer, sa profondeur.
+    else parts.push(t.elevation[tile] > 0 ? `à ${t.elevation[tile]} m d'altitude` : `${-t.elevation[tile]} m de fond`)
+    const river = t.river[tile]
+    if (river > 0) parts.push(river > 170 ? 'un grand fleuve' : river > 85 ? 'une rivière' : 'un ruisseau')
+    if (plates) {
+      const boundary = BOUNDARY_NAMES[t.plate[tile] >> 5]
+      parts.push(`plaque ${(t.plate[tile] & 31) + 1}${boundary ? `, frontière ${boundary}` : ''}`)
+    }
     return parts.join(', ')
   }
 
@@ -190,6 +201,20 @@ export function GlobeView({ simulationId, season, onOpenHome }: GlobeViewProps) 
         {planet ? `Planète : ${planet.tiles.count.toLocaleString('fr-FR')} tuiles. ` : 'Construction de la planète... '}
         Glisser pour tourner, molette pour zoomer, double-clic sur la tuile marquée pour descendre sur votre carte (P pour revenir)
       </div>
+      {planet && (
+        <div className="absolute top-24 right-2 flex flex-col items-end gap-1">
+          <button className="game-button px-3 py-1 text-xs" aria-pressed={plates} onClick={() => setPlates((shown) => !shown)}>
+            {plates ? 'Masquer les plaques' : 'Voir les plaques'}
+          </button>
+          {plates && (
+            <div className="game-panel px-2 py-1 text-[11px] text-slate-300 text-right">
+              <div><span className="text-red-400">■</span> convergentes : montagnes, fosses, îles</div>
+              <div><span className="text-cyan-300">■</span> divergentes : rifts, dorsales</div>
+              <div><span className="text-yellow-300">■</span> coulissantes</div>
+            </div>
+          )}
+        </div>
+      )}
       {selected !== null && planet && (
         <div className="absolute left-2 bottom-11 game-panel w-72 p-2 text-xs space-y-1">
           <div className="font-semibold text-sm">{BIOME_NAMES[planet.tiles.biome[selected]] ?? 'Tuile'}</div>

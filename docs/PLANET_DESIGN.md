@@ -114,14 +114,34 @@ Décision du propriétaire, le 2026-12-23 : un monde aussi vaste que celui de Ri
 pas seulement sur la machine de développement.
 
 - **La taille est un réglage de la partie** : du rang 16 (2562 tuiles) au rang 256 (655 362 tuiles) à l'écran, jusqu'au
-  rang 512 (2 621 442 tuiles) par le protocole. 40 962 tuiles (rang 64) par défaut. La génération au rang 16 est
-  identique au bit près à celle d'avant.
-- **Le moteur n'envoie que des attributs**, six octets par tuile ; le navigateur reconstruit la grille à l'identique.
+  rang 512 (2 621 442 tuiles) par le protocole. 40 962 tuiles (rang 64) par défaut.
+- **Le moteur n'envoie que des attributs**, neuf octets par tuile ; le navigateur reconstruit la grille à l'identique.
 - **L'affichage suit la machine** : niveaux de détail emboîtés (rang k, k/2, k/4...), seuls les paquets de tuiles
   visibles sont dessinés, et la grille s'élargit d'elle-même quand les images deviennent lentes. La préparation se fait
   hors du fil principal.
 - **La métapopulation devra utiliser tous les cœurs** : chaque tuile calculée depuis l'état précédent seul, pour le
   même résultat quel que soit le nombre de cœurs.
+
+## La génération
+
+Tout vient de la graine, sans trigonométrie ni puissance de la bibliothèque : le même monde sous Linux et Windows.
+
+1. **Plaques** : 12 par défaut, de centres bien répartis, chacune avec son axe de rotation. Les frontières sont
+   bruitées ; la croûte continentale vient de l'arc et du bruit.
+2. **Relief** : collision de continents, chaîne côtière au-dessus d'une subduction, fosse, arc d'îles, rift, dorsale.
+   La vitesse relative et la croûte de chaque côté sont lissées le long de la frontière, sinon le relief part en
+   rayons. Le niveau de la mer est choisi pour obtenir la part de terres voulue.
+3. **Climat** : température selon la latitude et l'altitude ; alizés, vents d'ouest et vents polaires d'est ;
+   l'humidité prise sur la mer pleut en route, davantage sur les pentes (ombre des pluies). Au-delà du rang 64, le
+   climat se calcule au rang 64 puis s'interpole.
+4. **Eaux** : chaque terre envoie son eau à une voisine jusqu'à la mer. Un creux devient un lac si l'eau qui y
+   arrive dépasse ce qui s'évapore, sinon c'est une cuvette sèche où les rivières finissent.
+5. **Biomes** d'après le climat, l'altitude et l'eau.
+
+Mesuré (graines 7, 42, 301, 5 et 11, rang 64) : 34 à 35 % de terres, lacs 0,6 à 1,5 % des tuiles, toutes les tuiles
+au-dessus de 2 km près d'une frontière convergente. Au rang 32, sur six graines, il pleut en moyenne 1,5 fois plus au
+vent des montagnes que sous le vent. Génération sur la machine de développement : 6 ms au rang 16, 0,13 s au rang 64,
+1,8 s au rang 256, 8,3 s au rang 512.
 
 ## Les étapes
 

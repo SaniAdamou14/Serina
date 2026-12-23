@@ -680,6 +680,8 @@ TEST_CASE("planet sends a few bytes per tile, at the size chosen at creation", "
     // Base64 : 4 caractères pour 3 octets, complétés à un multiple de 4.
     REQUIRE(coarse["biome"].get<std::string>().size() == (2562 + 2) / 3 * 4);
     REQUIRE(coarse["elevation"].get<std::string>().size() == (2 * 2562 + 2) / 3 * 4);
+    for (const char *key : {"temperature", "river", "downstream", "plate"})
+        REQUIRE(coarse[key].get<std::string>().size() == (2562 + 2) / 3 * 4);
 
     auto fine = Daemon::handleCommand(registry, makeRequest("planet", "sim-big", {}));
     REQUIRE(fine["tileCount"] == 10 * 64 * 64 + 2);

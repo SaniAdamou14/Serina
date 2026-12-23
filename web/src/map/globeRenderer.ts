@@ -1,5 +1,5 @@
 import { CHUNK_COUNT } from './geodesicGrid'
-import { nearestTile, PlanetLevel, PreparedPlanet, TEXTURE_WIDTH } from './planetMesh'
+import { nearestTile, PlanetLevel, PreparedPlanet, SEGMENT_FLOATS, TEXTURE_WIDTH } from './planetMesh'
 
 /** Couches de sol, dans le même ordre que la carte. */
 const GROUND_TEXTURES = ['grass', 'forest', 'tropical', 'wetland', 'rock', 'sand', 'snow'];
@@ -85,8 +85,9 @@ in float vEdge;
 flat in uint vTile;
 out vec4 outColor;
 uniform sampler2DArray uColors;
-uniform sampler2D uTiles;      // biome, hauteur, ombrage
+uniform sampler2D uTiles;      // biome, hauteur, ombrage, plaque
 uniform int uLayers[10];
+uniform int uPlates;           // 1 : chaque plaque teintée
 uniform vec3 uSun;
 uniform float uBorders;
 uniform int uHover;
@@ -119,6 +120,10 @@ void main() {
     // Le relief se lit à la teinte et à l'ombrage des pentes.
     color = ground(layer, p) * (1.0 - 0.18 * height) * (0.55 + 0.9 * data.b);
   }
+  if (uPlates == 1) {
+    float hue = fract(floor(data.a * 255.0 + 0.5) * 0.618034);
+    color = mix(color, 0.5 + 0.45 * cos(6.2832 * (hue + vec3(0.0, 0.33, 0.67))), 0.4);
+  }
   float sunlight = dot(p, uSun);
   float day = smoothstep(-0.35, 0.3, sunlight);
   color *= (0.45 + 0.55 * day * (0.45 + 0.7 * max(sunlight, 0.0))) * mix(vec3(0.7, 0.78, 1.0), vec3(1.0), day);
@@ -135,6 +140,58 @@ void main() {
   float home = dot(p, uHomeCenter);
   if (home > uRing.x && home < uRing.y) color = vec3(1.0, 0.75, 0.25);
   outColor = vec4(color, 1.0);
+}
+`;
+
+// Rubans posés sur la planète : rivières et frontières de plaques.
+const LINE_VERTEX = `#version 300 es
+in vec2 aCorner;    // x : -1 au départ, 1 à l'arrivée ; y : côté
+in vec3 aFrom;
+in vec3 aTo;
+in vec2 aStyle;     // largeur (0 à 1), couleur
+uniform mat3 uRotation;
+uniform float uDistance;
+uniform float uAspect;
+uniform float uSpacing;  // écart entre deux tuiles
+uniform float uPixel;    // taille d'un pixel à la surface
+out vec3 vPlanet;
+out float vSide;
+flat out int vKind;
+void main() {
+  vec3 along = normalize(aTo - aFrom);
+  float width = max(uSpacing * (0.06 + 0.14 * aStyle.x), uPixel * (0.6 + 0.8 * aStyle.x)); // demi-largeur
+  vec3 point = aCorner.x < 0.0 ? aFrom : aTo;
+  // Chaque segment dépasse d'une demi-largeur : pas de trou dans les coudes.
+  point += along * width * aCorner.x + normalize(cross(point, along)) * width * aCorner.y;
+  // Juste au-dessus des tuiles, assez pour que le milieu d'un segment ne passe pas sous la sphère.
+  vPlanet = normalize(point) * (1.00005 + uSpacing * uSpacing / 8.0);
+  vec3 view = transpose(uRotation) * vPlanet;
+  float depth = uDistance - view.z;
+  vec2 ndc = view.xy / (depth * ${FOV});
+  ndc.x /= uAspect;
+  gl_Position = vec4(ndc, (depth - 0.02) / 10.0 * 2.0 - 1.0, 1.0);
+  vSide = aCorner.y;
+  vKind = int(aStyle.y + 0.5);
+}
+`;
+
+const LINE_FRAGMENT = `#version 300 es
+precision highp float;
+precision highp int;
+in vec3 vPlanet;
+in float vSide;
+flat in int vKind;
+uniform vec3 uSun;
+out vec4 outColor;
+const vec3 COLORS[4] = vec3[4](vec3(0.16, 0.45, 0.68), vec3(0.93, 0.24, 0.16), vec3(0.20, 0.85, 0.85), vec3(0.95, 0.83, 0.22));
+void main() {
+  float sunlight = dot(normalize(vPlanet), uSun);
+  float day = smoothstep(-0.35, 0.3, sunlight);
+  vec3 color = COLORS[vKind];
+  // Les rivières suivent le jour et la nuit ; les frontières, des repères, restent lisibles.
+  if (vKind == 0) color *= (0.45 + 0.55 * day * (0.45 + 0.7 * max(sunlight, 0.0))) * mix(vec3(0.7, 0.78, 1.0), vec3(1.0), day);
+  float alpha = 1.0 - smoothstep(0.6, 1.0, abs(vSide));
+  outColor = vec4(color * alpha, alpha);
 }
 `;
 
@@ -174,6 +231,12 @@ function normalize(v: number[]): number[] {
   return [v[0] / len, v[1] / len, v[2] / len];
 }
 
+interface Lines {
+  vao: WebGLVertexArrayObject
+  buffer: WebGLBuffer
+  count: number
+}
+
 interface LevelMesh {
   vao: WebGLVertexArrayObject
   buffers: WebGLBuffer[]
@@ -204,7 +267,12 @@ export class GlobeRenderer {
   private tileProgram!: WebGLProgram;
   private uniforms: Record<string, WebGLUniformLocation | null> = {};
   private quad!: WebGLVertexArrayObject;
+  private corners!: WebGLBuffer;
   private meshes: LevelMesh[] = [];
+  private lineProgram!: WebGLProgram;
+  private rivers: Lines | null = null;
+  private boundaries: Lines | null = null;
+  private showPlates = false;
   private tileData: WebGLTexture | null = null;
   private colors!: WebGLTexture;
   private planet: PreparedPlanet | null = null;
@@ -267,6 +335,8 @@ export class GlobeRenderer {
     gl.deleteTexture(this.colors ?? null);
     gl.deleteProgram(this.background ?? null);
     gl.deleteProgram(this.tileProgram ?? null);
+    gl.deleteProgram(this.lineProgram ?? null);
+    gl.deleteBuffer(this.corners ?? null);
     gl.deleteVertexArray(this.quad ?? null);
   }
 
@@ -277,6 +347,12 @@ export class GlobeRenderer {
       mesh.buffers.forEach((b) => gl.deleteBuffer(b));
     }
     this.meshes = [];
+    for (const lines of [this.rivers, this.boundaries]) {
+      if (!lines) continue;
+      gl.deleteVertexArray(lines.vao);
+      gl.deleteBuffer(lines.buffer);
+    }
+    this.rivers = this.boundaries = null;
     gl.deleteTexture(this.tileData);
     this.tileData = null;
   }
@@ -292,10 +368,11 @@ export class GlobeRenderer {
     this.background = compile(gl, BACKGROUND_VERTEX, BACKGROUND_FRAGMENT, ['aCorner']);
     this.tileProgram = compile(gl, TILE_VERTEX, TILE_FRAGMENT, ['aPosition', 'aTile']);
     for (const name of ['uRotation', 'uDistance', 'uAspect', 'uCenters', 'uColors', 'uTiles', 'uLayers', 'uSun', 'uBorders',
-      'uHover', 'uSelected', 'uHome', 'uSelectedCenter', 'uHomeCenter', 'uRing'])
+      'uHover', 'uSelected', 'uHome', 'uSelectedCenter', 'uHomeCenter', 'uRing', 'uPlates'])
       this.uniforms[name] = gl.getUniformLocation(this.tileProgram, name);
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    this.lineProgram = compile(gl, LINE_VERTEX, LINE_FRAGMENT, ['aCorner', 'aFrom', 'aTo', 'aStyle']);
+    this.corners = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     this.quad = gl.createVertexArray()!;
     gl.bindVertexArray(this.quad);
@@ -400,12 +477,41 @@ export class GlobeRenderer {
       return { vao, buffers: [positions, ids, elements], level };
     });
 
+    this.rivers = this.lines(planet.rivers);
+    this.boundaries = this.lines(planet.boundaries);
+
     const { pixels, width, height } = planet.texture;
     this.tileData = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.tileData);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  }
+
+  private lines(segments: Float32Array): Lines {
+    const gl = this.gl;
+    const vao = gl.createVertexArray()!;
+    gl.bindVertexArray(vao);
+    // Les quatre coins du rectangle unité, partagés avec le fond, donnent les bouts et les côtés.
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.corners);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    const buffer = gl.createBuffer()!;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, segments, gl.STATIC_DRAW);
+    const stride = SEGMENT_FLOATS * 4;
+    [[1, 3, 0], [2, 3, 12], [3, 2, 24]].forEach(([location, size, offset]) => {
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(location, size, gl.FLOAT, false, stride, offset);
+      gl.vertexAttribDivisor(location, 1);
+    });
+    gl.bindVertexArray(null);
+    return { vao, buffer, count: segments.length / SEGMENT_FLOATS };
+  }
+
+  /** Vue des plaques tectoniques : chaque plaque teintée et ses frontières tracées. */
+  setPlates(shown: boolean) {
+    this.showPlates = shown;
   }
 
   setSelection(tile: number | null) {
@@ -603,6 +709,7 @@ export class GlobeRenderer {
     gl.uniform1i(u.uHover, this.hover);
     gl.uniform1i(u.uSelected, this.selected);
     gl.uniform1i(u.uHome, this.planet.tiles.home);
+    gl.uniform1i(u.uPlates, this.showPlates ? 1 : 0);
     const finest = this.planet.levels[0];
     const [sx, sy, sz] = this.selected >= 0 ? this.center(finest, this.selected) : [0, 0, 0];
     const [hx, hy, hz] = this.planet.tiles.home >= 0 ? this.center(finest, this.planet.tiles.home) : [0, 0, 0];
@@ -625,6 +732,29 @@ export class GlobeRenderer {
     }
     this.stats.frequency = level.frequency;
     this.stats.triangles = drawn;
+
+    const lines = [this.rivers, this.showPlates ? this.boundaries : null].filter((l): l is Lines => !!l && l.count > 0);
+    if (lines.length) {
+      const p = this.lineProgram;
+      const uniform = (name: string) => gl.getUniformLocation(p, name);
+      gl.useProgram(p);
+      gl.uniformMatrix3fv(uniform('uRotation'), false, turn);
+      gl.uniform1f(uniform('uDistance'), this.distance);
+      gl.uniform1f(uniform('uAspect'), width / Math.max(height, 1));
+      gl.uniform1f(uniform('uSpacing'), ICOSAHEDRON_EDGE / finest.frequency);
+      gl.uniform1f(uniform('uPixel'), ((this.distance - 1) * FOV) / (height / 2));
+      gl.uniform3f(uniform('uSun'), Math.cos(this.sunLatitude) * Math.sin(sunLon), Math.sin(this.sunLatitude), Math.cos(this.sunLatitude) * Math.cos(sunLon));
+      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.depthMask(false);
+      for (const l of lines) {
+        gl.bindVertexArray(l.vao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, l.count);
+      }
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+    }
     gl.bindVertexArray(null);
   };
 }

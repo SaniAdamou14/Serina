@@ -30,8 +30,10 @@ TEST_CASE("the default planet stays the same from one version to the next", "[pl
         h = fnv1a(h, &t.rainfall, sizeof t.rainfall);
         const int biome = static_cast<int>(t.biome);
         h = fnv1a(h, &biome, sizeof biome);
+        h = fnv1a(h, &t.plate, sizeof t.plate);
+        h = fnv1a(h, &t.downstream, sizeof t.downstream);
     }
-    CHECK(h == 0x06d840deu);
+    CHECK(h == 0x4dbe12fdu);
 }
 
 TEST_CASE("the geodesic grid numbering is the one the web client rebuilds", "[planet]") {
@@ -112,4 +114,104 @@ TEST_CASE("nearest tile finds the tile under a point", "[planet]") {
     Planet::Planet planet(5);
     for (size_t i = 0; i < planet.tiles().size(); i += 97)
         CHECK(planet.nearestTile(planet.tiles()[i].center) == static_cast<int>(i));
+}
+
+TEST_CASE("mountains rise where plates push against each other", "[planet]") {
+    Planet::Settings settings;
+    settings.frequency = 32;
+    Planet::Planet planet(7, settings);
+    const auto &tiles = planet.tiles();
+    CHECK(planet.plates().size() == 12);
+    std::set<int> plates;
+    std::set<Planet::Boundary> boundaries;
+    std::vector<size_t> convergent;
+    for (size_t i = 0; i < tiles.size(); ++i) {
+        plates.insert(tiles[i].plate);
+        boundaries.insert(tiles[i].boundary);
+        if (tiles[i].boundary == Planet::Boundary::CONVERGENT)
+            convergent.push_back(i);
+    }
+    CHECK(plates.size() == 12);
+    CHECK(boundaries.size() == 4);
+
+    int mountains = 0, nearConvergent = 0;
+    for (const auto &t : tiles) {
+        if (t.water || t.elevationKm <= 2.0)
+            continue;
+        ++mountains;
+        for (size_t c : convergent) {
+            double d2 = 0.0;
+            for (int axis = 0; axis < 3; ++axis)
+                d2 += (tiles[c].center[axis] - t.center[axis]) * (tiles[c].center[axis] - t.center[axis]);
+            if (d2 < 0.12 * 0.12) {
+                ++nearConvergent;
+                break;
+            }
+        }
+    }
+    REQUIRE(mountains > 50);
+    CHECK(nearConvergent > 0.95 * mountains);
+}
+
+TEST_CASE("every land drains to water, and rivers only grow downstream", "[planet]") {
+    Planet::Settings settings;
+    settings.frequency = 32;
+    Planet::Planet planet(301, settings);
+    const auto &tiles = planet.tiles();
+    int rivers = 0, lakes = 0, sinks = 0;
+    for (size_t i = 0; i < tiles.size(); ++i) {
+        const auto &t = tiles[i];
+        rivers += !t.water && t.flow >= Planet::RIVER_FLOW ? 1 : 0;
+        lakes += t.water && t.biome == Ecosystem::EnvironmentType::FRESHWATER ? 1 : 0;
+        if (t.downstream < 0) {
+            // Une rivière ne s'arrête sur terre qu'au fond d'une cuvette, plus bas que ses voisines.
+            if (!t.water)
+                for (int n : t.neighbors)
+                    CHECK(tiles[n].elevationKm >= t.elevationKm);
+            sinks += t.water ? 0 : 1;
+            continue;
+        }
+        CHECK(std::find(t.neighbors.begin(), t.neighbors.end(), t.downstream) != t.neighbors.end());
+        CHECK(tiles[t.downstream].flow >= t.flow);
+        // Pas de boucle : on arrive à la mer.
+        size_t steps = 0;
+        for (int at = t.downstream; tiles[at].downstream >= 0 && steps <= tiles.size(); at = tiles[at].downstream)
+            ++steps;
+        CHECK(steps <= tiles.size());
+    }
+    CHECK(rivers > 20);
+    CHECK(lakes > 20);
+    CHECK(sinks > 0); // dans les déserts, l'eau s'évapore avant d'atteindre la mer
+}
+
+TEST_CASE("mountains catch the rain: their downwind side is drier", "[planet]") {
+    double windward = 0.0, leeward = 0.0;
+    int samples = 0;
+    for (uint32_t seed : {1u, 3u, 7u, 42u, 301u}) {
+        Planet::Settings settings;
+        settings.frequency = 32;
+        Planet::Planet planet(seed, settings);
+        for (const auto &t : planet.tiles()) {
+            const double lat = std::abs(t.center[1]); // sinus de la latitude
+            const bool trades = lat < 0.4, westerlies = lat > 0.55 && lat < 0.75;
+            if (t.water || t.elevationKm < 2.0 || !(trades || westerlies))
+                continue;
+            // Les alizés viennent de l'est, les vents d'ouest de l'ouest.
+            const double step = trades ? 0.08 : -0.08;
+            const double ex = t.center[2], ez = -t.center[0], el = std::sqrt(ex * ex + ez * ez);
+            auto besides = [&](double s) {
+                Planet::Vec3 q{t.center[0] + s * ex / el, t.center[1], t.center[2] + s * ez / el};
+                const double length = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2]);
+                return planet.nearestTile({q[0] / length, q[1] / length, q[2] / length});
+            };
+            const auto &up = planet.tiles()[besides(step)], &down = planet.tiles()[besides(-step)];
+            if (up.water || down.water || up.elevationKm > 1.5 || down.elevationKm > 1.5)
+                continue;
+            windward += up.rainfall;
+            leeward += down.rainfall;
+            ++samples;
+        }
+    }
+    REQUIRE(samples > 30);
+    CHECK(windward > 1.2 * leeward);
 }

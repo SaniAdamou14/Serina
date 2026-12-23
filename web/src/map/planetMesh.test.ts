@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CHUNK_COUNT } from './geodesicGrid'
-import { decodePlanet, levelFrequencies, nearestTile, PlanetPayload, preparePlanet } from './planetMesh'
+import { decodePlanet, levelFrequencies, nearestTile, PlanetPayload, preparePlanet, SEGMENT_FLOATS, WATER_BIOMES } from './planetMesh'
 
 const base64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes))
 
@@ -15,6 +15,10 @@ function payload(frequency: number): PlanetPayload {
     elevation.setInt16(2 * i, (i % 7000) - 4000, true)
     rainfall.setUint16(2 * i, i % 3000, true)
   }
+  // Deux plaques, de part et d'autre de l'équateur des numéros ; une rivière toutes les 7 tuiles.
+  const plate = new Uint8Array(count).map((_, i) => (i < count / 2 ? 0 : 1) | (1 << 5))
+  const river = new Uint8Array(count).map((_, i) => (i % 7 === 0 ? 200 : 0))
+  const downstream = new Uint8Array(count).map((_, i) => (i % 7 === 0 ? 2 : 255))
   return {
     frequency,
     tileCount: count,
@@ -22,7 +26,10 @@ function payload(frequency: number): PlanetPayload {
     biome: base64(biome),
     elevation: base64(new Uint8Array(elevation.buffer)),
     temperature: base64(new Uint8Array(temperature.buffer)),
-    rainfall: base64(new Uint8Array(rainfall.buffer))
+    rainfall: base64(new Uint8Array(rainfall.buffer)),
+    river: base64(river),
+    downstream: base64(downstream),
+    plate: base64(plate)
   }
 }
 
@@ -93,6 +100,52 @@ describe('the planet sent by the engine', () => {
       for (let i = 1; i < level.tileCount; i++) if (dot(i, p) > dot(best, p)) best = i
       expect(nearestTile(level, p, Math.floor(random() * level.tileCount))).toBe(best)
     }
+  })
+
+  it('draws each river from tile to tile, stopping at shores and leaving lakes by them', () => {
+    const count = 2562
+    const planet = preparePlanet({
+      ...payload(16),
+      river: base64(new Uint8Array(count).fill(200)),
+      downstream: base64(new Uint8Array(count).fill(2))
+    })
+    const [level] = planet.levels
+    const centre = (i: number) => Array.from(level.positions.subarray(3 * i, 3 * i + 3))
+    const shore = (a: number, b: number) => {
+      const middle = centre(a).map((x, axis) => x + centre(b)[axis])
+      return middle.map((x) => x / Math.hypot(...middle))
+    }
+    const water = (i: number) => WATER_BIOMES.has(planet.tiles.biome[i])
+    const expected: number[][] = []
+    const cases = new Set<string>()
+    for (let i = 0; i < count; i++) {
+      const to = level.neighbors[6 * i + 2]
+      if (!water(i)) {
+        expected.push([...centre(i), ...(water(to) ? shore(i, to) : centre(to))])
+        cases.add(water(to) ? 'mouth' : 'land')
+      } else if (!water(to)) {
+        expected.push([...shore(i, to), ...centre(to)])
+        cases.add('outflow')
+      }
+    }
+    expect(cases.size).toBe(3)
+    expect(planet.rivers.length / SEGMENT_FLOATS).toBe(expected.length)
+    for (let s = 0; s < expected.length; s += 11)
+      expected[s].forEach((value, k) => expect(planet.rivers[SEGMENT_FLOATS * s + k]).toBeCloseTo(value, 6))
+  })
+
+  it('draws the borders between plates', () => {
+    const planet = preparePlanet(payload(16))
+    const [level] = planet.levels
+    // Un bord par paire de voisines de plaques différentes, au milieu des deux tuiles.
+    let pairs = 0
+    for (let i = 0; i < level.tileCount; i++)
+      for (let k = 0; k < 6; k++) {
+        const n = level.neighbors[6 * i + k]
+        if (n > i && (planet.tiles.plate[i] & 31) !== (planet.tiles.plate[n] & 31)) pairs++
+      }
+    expect(planet.boundaries.length / SEGMENT_FLOATS).toBe(pairs)
+    expect(planet.boundaries[7]).toBe(1)
   })
 
   it('keeps in the coarse level the colour of the fine tile at the same place', () => {
