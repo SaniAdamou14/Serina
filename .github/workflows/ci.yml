@@ -73,6 +73,10 @@ jobs:
         working-directory: web
         run: npm run build
 
+      - name: Test API
+        working-directory: api
+        run: npx jest
+
       - name: Sanity-check API modules load
         working-directory: api
         run: |
