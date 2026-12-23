@@ -108,11 +108,26 @@ Une grille géodésique de rang k compte 10k² + 2 tuiles : 1002 pour k = 10, 25
 Les populations seront clairsemées, une espèce n'occupant qu'une partie des tuiles, donc la réalité sera en dessous.
 Recommandation de départ : 2562 tuiles et une seule carte locale ouverte à la fois, comme la colonie unique de RimWorld.
 
+## Un monde aussi vaste que la machine le permet
+
+Décision du propriétaire, le 2026-12-23 : un monde aussi vaste que celui de RimWorld, et qui tourne sur toute machine,
+pas seulement sur la machine de développement.
+
+- **La taille est un réglage de la partie** : du rang 16 (2562 tuiles) au rang 256 (655 362 tuiles) à l'écran, jusqu'au
+  rang 512 (2 621 442 tuiles) par le protocole. 40 962 tuiles (rang 64) par défaut. La génération au rang 16 est
+  identique au bit près à celle d'avant.
+- **Le moteur n'envoie que des attributs**, six octets par tuile ; le navigateur reconstruit la grille à l'identique.
+- **L'affichage suit la machine** : niveaux de détail emboîtés (rang k, k/2, k/4...), seuls les paquets de tuiles
+  visibles sont dessinés, et la grille s'élargit d'elle-même quand les images deviennent lentes. La préparation se fait
+  hors du fil principal.
+- **La métapopulation devra utiliser tous les cœurs** : chaque tuile calculée depuis l'état précédent seul, pour le
+  même résultat quel que soit le nombre de cœurs.
+
 ## Les étapes
 
 Chacune a son critère mesuré et sa PR.
 
-1. **Grille géodésique et génération de la planète** (faite : 2562 tuiles dont 12 pentagones, continent en arc,
+1. **Grille géodésique et génération de la planète** (faite, puis agrandie : 2562 tuiles dont 12 pentagones, continent en arc,
    climat et biomes, globe hexagonal à 60 images/s ; la carte actuelle est posée sur une tuile marquée) : continents, isthmes, océans, îles, relief, pluie, climat par
    latitude et altitude, globe hexagonal cliquable. Critère : 60 images/s, biomes cohérents avec le climat.
 2. **Métapopulation seule** : la planète évolue sans carte ouverte. Critère : les groupes fondateurs survivent, la
@@ -122,7 +137,8 @@ Chacune a son critère mesuré et sa PR.
 4. **Ouvrir une tuile** : carte locale générée depuis la tuile et ses voisines, aller-retour, sauvegarde. Critère :
    rien ne se perd ni ne se crée en ouvrant puis en refermant.
 5. **Marqueurs et fresques** sur le globe.
-6. **Temps géologique et dérive des continents.**
+6. **Temps géologique et dérive des continents** : conception dans [DEEP_TIME.md](DEEP_TIME.md) (plaques, glaciers,
+   niveau de la mer, volcans, météorites, puis cerveau, culture et intelligence), qui fixe aussi l'ordre de travail.
 
 ## Les décisions à confirmer
 
