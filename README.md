@@ -57,6 +57,9 @@ later step (see docs/PLANET_DESIGN.md).*
 - Speciation when two regional groups of a species stay genetically divergent.
 - Full save and resume, bit-identical to a run that was never interrupted.
 - A seed gives the same world under GCC and MSVC (`tests/test_determinism.cpp`).
+- Life over the whole planet (`include/Serina/Metapopulation.hpp`), not yet shown in the web app: per tile and
+  species, a count and the mean and spread of each trait, under the same energy rules as the individuals.
+  `tools/serina_meta_bench.cpp` compares both on the same cell.
 
 **The web stack:**
 
@@ -74,6 +77,8 @@ These are measured or read from the code. See the roadmap for the details.
   towards what the climate demands (mean gap 0.25 without selection, 0.12 with it on
   unseen seeds), but each species lives in a narrow range of climates, so there is no
   measurable local adaptation within a species. Biomes never change.
+- **Worlds do not last yet**: an animal may hunt a less carnivorous member of its own species, so diet drifts
+  towards meat until the food runs out. The default world can lose all its birds within 20 000 ticks.
 - **Few species**: a split needs real geographic isolation, and a 12×9 map has few
   real barriers, so most splits come from diet. Worlds hold about 11 species after
   20000 ticks. Founder groups are not always safe: fish survive in about half of

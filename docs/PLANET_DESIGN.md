@@ -1,7 +1,7 @@
 # La planète à deux échelles
 
 Enquête menée avant de coder, à la demande du propriétaire, le 2026-11-06. Elle prépare le plus gros changement
-d'architecture du projet. Rien ici n'est encore implémenté.
+d'architecture du projet. Les étapes faites sont notées dans « Les étapes », en bas.
 
 ## Le constat
 
@@ -94,6 +94,59 @@ cliquer pour ouvrir leur carte :
 
 Ils rejoignent directement les fresques de `V1_SERINA.md`.
 
+## La métapopulation telle qu'elle est faite
+
+`include/Serina/Metapopulation.hpp`. Chaque tuile porte, pour chaque espèce, un effectif et la moyenne et la
+variance de ses 14 traits. Les règles d'énergie, de chasse et de reproduction sont celles des individus
+(`include/Serina/Energetics.hpp`, partagé par les deux moteurs). Un pas couvre 250 ticks, et se découpe si on
+avance plus vite :
+
+1. **Nourriture** : les plantes (et l'eau douce des rivières pour les poissons) et les cadavres sont mis à
+   l'équilibre avec les effectifs qu'ils vont nourrir, ce qui reste stable quel que soit le pas.
+2. **Naissances et morts** : le taux d'accroissement résout l'équation d'Euler-Lotka pour des portées ; la
+   faim, la vieillesse et la prédation retirent.
+3. **Évolution** : chaque trait suit la pente du taux d'accroissement (dix traits sélectionnés), puis dérive
+   au hasard, d'autant plus que la population est petite. La variance tend vers celle mesurée chez les
+   individus. Chaque lignée garde son propre effort de recherche de nourriture, comme son cerveau chez les
+   individus.
+4. **Déplacements** : vers les tuiles voisines, en colonies d'au moins deux ; les poissons suivent l'eau ;
+   des oiseaux côtiers passent parfois la mer.
+5. **Espèces** : même critère d'isolement que le moteur individuel, toutes les 500 ticks, avec les noms de
+   la taxonomie ; les extinctions sont enregistrées.
+
+Le hasard dépend de la graine, du pas, de la tuile et de l'espèce : la même histoire avec un cœur ou douze
+(vérifié par `tests/test_metapopulation.cpp`), et une empreinte fixe pour Linux et Windows. Sur la machine de
+développement, un pas prend environ 3 ms au rang 16 (2562 tuiles).
+
+### L'écart avec les individus
+
+`serina_meta_bench` simule la même case des deux façons. Sur les graines 201 à 208, jamais utilisées pour le
+réglage (8000 ticks, huit milieux) : les effectifs diffèrent d'un facteur 1,35, la survie des groupes de 0,16
+et les traits moyens de 0,067 sur une échelle de 0 à 1.
+
+| Milieu | Individus | Population |
+|---|---|---|
+| Prairie | 101 | 131 |
+| Forêt | 145 | 193 |
+| Marais | 170 | 220 |
+| Tropiques | 183 | 278 |
+| Eau douce | 123 | 162 |
+| Océan isolé | 0 | 17 |
+| Désert, arctique | 0 | 0 |
+
+Écarts connus : la population porte 30 à 50 % d'individus en plus, une longévité un peu plus forte, et un
+océan isolé y reste parfois peuplé alors qu'il se vide toujours chez les individus.
+
+### La planète, sur des graines nouvelles
+
+Graines 11 à 18, rang 16, 40 000 ticks : les oiseaux vivent encore sur les 8 planètes (de 57 à 382 tuiles),
+et des espèces nouvelles naissent des isolements. Deux îles séparées à climats différents se scindent en
+quelques milliers de ticks. Deux limites restent, communes aux deux échelles :
+
+- les continents ne sont pas encore remplis à 40 000 ticks ;
+- à la longue, le régime glisse vers la viande (0,7 à 0,9 chez les oiseaux) et des mondes s'éteignent. La
+  cause est la règle de chasse au sein d'une espèce ; c'est l'objet de l'étape suivante.
+
 ## Les chiffres
 
 Une grille géodésique de rang k compte 10k² + 2 tuiles : 1002 pour k = 10, 2562 pour k = 16, 10 242 pour k = 32.
@@ -150,10 +203,11 @@ Chacune a son critère mesuré et sa PR.
 1. **Grille géodésique et génération de la planète** (faite, puis agrandie : 2562 tuiles dont 12 pentagones, continent en arc,
    climat et biomes, globe hexagonal à 60 images/s ; la carte actuelle est posée sur une tuile marquée) : continents, isthmes, océans, îles, relief, pluie, climat par
    latitude et altitude, globe hexagonal cliquable. Critère : 60 images/s, biomes cohérents avec le climat.
-2. **Métapopulation seule** : la planète évolue sans carte ouverte. Critère : les groupes fondateurs survivent, la
-   migration remplit les continents, l'isolement par l'océan crée des espèces, sur des graines nouvelles.
-3. **Cohérence entre les échelles** : le banc population contre individus sur une même tuile. Critère : écart borné
-   sur l'effectif et les traits.
+2. **Métapopulation seule** (faite, pas encore montrée dans le jeu) : la planète évolue sans carte ouverte. Critère :
+   les groupes fondateurs survivent, la migration remplit les continents, l'isolement par l'océan crée des espèces,
+   sur des graines nouvelles. Les continents se remplissent lentement : voir plus haut.
+3. **Cohérence entre les échelles** (faite) : le banc population contre individus sur une même tuile. Critère : écart
+   borné sur l'effectif et les traits.
 4. **Ouvrir une tuile** : carte locale générée depuis la tuile et ses voisines, aller-retour, sauvegarde. Critère :
    rien ne se perd ni ne se crée en ouvrant puis en refermant.
 5. **Marqueurs et fresques** sur le globe.
