@@ -30,7 +30,7 @@ namespace Serina::Daemon
 {
     /// À augmenter quand une réponse change de forme, avec REQUIRED_PROTOCOL dans
     /// api/services/simulationEngine.js : un ancien moteur est refusé, pas affiché à moitié.
-    inline constexpr int PROTOCOL_VERSION = 9;
+    inline constexpr int PROTOCOL_VERSION = 10;
 
     using json = nlohmann::json;
 
@@ -196,13 +196,16 @@ namespace Serina::Daemon
         return out;
     }
 
-    /// @brief La planète en six octets par tuile. Le client reconstruit la grille lui-même, qui ne
+    /// @brief La planète en neuf octets par tuile. Le client reconstruit la grille lui-même, qui ne
     /// dépend que du rang (web/src/map/geodesicGrid.ts). Entiers petit-boutistes.
     inline json encodePlanet(const Planet::Planet &planet)
     {
         const auto &tiles = planet.tiles();
-        std::vector<uint8_t> biome, elevation, temperature, rainfall;
+        std::vector<uint8_t> biome, elevation, temperature, rainfall, river, downstream, plate;
         biome.reserve(tiles.size());
+        river.reserve(tiles.size());
+        downstream.reserve(tiles.size());
+        plate.reserve(tiles.size());
         elevation.reserve(2 * tiles.size());
         temperature.reserve(tiles.size());
         rainfall.reserve(2 * tiles.size());
@@ -218,6 +221,13 @@ namespace Serina::Daemon
             push16(elevation, rounded(t.elevationKm * 1000.0, -32768, 32767)); // mètres
             temperature.push_back(static_cast<uint8_t>(static_cast<int8_t>(rounded(t.temperature, -128, 127))));
             push16(rainfall, rounded(t.rainfall, 0, 65535)); // mm par an
+            // Rivière : 0 sans, puis 1 à 255 selon le débit, en échelle logarithmique.
+            const bool flowing = !t.water && t.flow >= Planet::RIVER_FLOW;
+            river.push_back(flowing ? static_cast<uint8_t>(rounded(1.0 + 254.0 * Det::log(t.flow / Planet::RIVER_FLOW) / Det::log(32.0), 1, 255)) : 0);
+            // Aval : rang de la voisine parmi les voisines triées, 255 s'il n'y en a pas.
+            const auto at = std::find(t.neighbors.begin(), t.neighbors.end(), t.downstream);
+            downstream.push_back(at == t.neighbors.end() ? 255 : static_cast<uint8_t>(at - t.neighbors.begin()));
+            plate.push_back(static_cast<uint8_t>(t.plate | static_cast<int>(t.boundary) << 5));
         }
         return {{"frequency", planet.settings().frequency},
                 {"tileCount", tiles.size()},
@@ -225,7 +235,10 @@ namespace Serina::Daemon
                 {"biome", base64(biome)},
                 {"elevation", base64(elevation)},
                 {"temperature", base64(temperature)},
-                {"rainfall", base64(rainfall)}};
+                {"rainfall", base64(rainfall)},
+                {"river", base64(river)},
+                {"downstream", base64(downstream)},
+                {"plate", base64(plate)}};
     }
 
     /// @brief Une simulation vivante gérée par le daemon : son état réel,
