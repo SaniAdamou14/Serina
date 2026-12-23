@@ -100,3 +100,14 @@ target_link_libraries(test_planet PRIVATE Catch2::Catch2WithMain)
 target_include_directories(test_planet PRIVATE ${CMAKE_SOURCE_DIR}/include)
 target_compile_features(test_planet PRIVATE cxx_std_20)
 catch_discover_tests(test_planet)
+
+# La vie sur la planète entière, en métapopulation (étape 4).
+add_executable(test_metapopulation test_metapopulation.cpp)
+target_link_libraries(test_metapopulation PRIVATE
+    Catch2::Catch2WithMain
+    nlohmann_json::nlohmann_json
+    Threads::Threads
+)
+target_include_directories(test_metapopulation PRIVATE ${CMAKE_SOURCE_DIR}/include)
+target_compile_features(test_metapopulation PRIVATE cxx_std_20)
+catch_discover_tests(test_metapopulation)

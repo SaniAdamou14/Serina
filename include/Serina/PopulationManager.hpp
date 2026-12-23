@@ -2,6 +2,7 @@
 
 #include "DeterministicRandom.hpp"
 #include "AdvancedGenetics.hpp"
+#include "Energetics.hpp"
 #include <vector>
 #include <memory>
 #include <algorithm>
@@ -55,7 +56,7 @@ namespace Serina::Evolution
         {
 
             // Calcule l'âge max basé sur le trait LONGEVITY
-            maxAge_ = genome_->getTrait(Genetics::TraitType::LONGEVITY) * 1000.0; // Base 1000 unités
+            maxAge_ = genome_->getTrait(Genetics::TraitType::LONGEVITY) * Energetics::TICKS_PER_LONGEVITY;
         }
 
         // Getters
@@ -128,7 +129,7 @@ namespace Serina::Evolution
 
             // Métabolisme basé sur l'efficacité énergétique
             double efficiency = genome_->getTrait(Genetics::TraitType::ENERGY_EFFICIENCY);
-            double metabolismRate = (1.0 - efficiency) * 0.1; // Base métabolisme
+            double metabolismRate = Energetics::metabolism(efficiency);
 
             // Coût du mouvement basé sur la taille et vitesse
             double size = genome_->getTrait(Genetics::TraitType::SIZE);
@@ -163,7 +164,7 @@ namespace Serina::Evolution
         /// @brief Vérifie si l'organisme peut se reproduire
         bool canReproduce() const
         {
-            return alive_ && energy_ > 50.0 && age_ > 10.0; // Seuils de reproduction
+            return alive_ && energy_ > Energetics::BREEDING_ENERGY && age_ > Energetics::BREEDING_AGE;
         }
     };
 
