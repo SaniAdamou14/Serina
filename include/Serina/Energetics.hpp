@@ -24,6 +24,9 @@ namespace Serina::Energetics
     /// génération entière meurt au même moment : après un surpâturage, l'espèce disparaît d'un coup.
     inline constexpr double LIFESPAN_SPREAD = 0.3;
 
+    /// Pour compter les morts : on est jeune avant cet âge, quels que soient les réglages.
+    inline constexpr double YOUNG_AGE = 100.0;
+
     /// @brief Âge adulte : une part de la vie prévue par la longévité, au moins BREEDING_AGE.
     inline double maturityAge(double share, double longevity)
     {

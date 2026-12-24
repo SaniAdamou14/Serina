@@ -509,6 +509,8 @@ namespace Serina::Simulation
                            {"starvationDeaths", lifeEvents_.starvationDeaths},
                            {"oldAgeDeaths", lifeEvents_.oldAgeDeaths},
                            {"predationTransfers", lifeEvents_.predationTransfers},
+                           {"predationKills", lifeEvents_.predationKills},
+                           {"youngDeaths", lifeEvents_.youngDeaths},
                            {"eligibleWithoutPartner", lifeEvents_.eligibleWithoutPartner}};
 
         std::ostringstream rngOss;
@@ -774,6 +776,8 @@ namespace Serina::Simulation
             sim->lifeEvents_.starvationDeaths = le.value("starvationDeaths", uint64_t{0});
             sim->lifeEvents_.oldAgeDeaths = le.value("oldAgeDeaths", uint64_t{0});
             sim->lifeEvents_.predationTransfers = le.value("predationTransfers", uint64_t{0});
+            sim->lifeEvents_.predationKills = le.value("predationKills", uint64_t{0});
+            sim->lifeEvents_.youngDeaths = le.value("youngDeaths", uint64_t{0});
             sim->lifeEvents_.eligibleWithoutPartner = le.value("eligibleWithoutPartner", uint64_t{0});
         }
 

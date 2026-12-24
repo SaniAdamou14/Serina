@@ -149,6 +149,7 @@ int main(int argc, char **argv)
     size_t wall = 0, fish = 0, fishDry = 0;
     std::map<Taxonomy::BiologicalType, size_t> byGroup;
     double meanAge = 0.0;
+    double youngAlive = 0.0;
     size_t forbidden = 0;
     // Corrélation entre la résistance d'un individu et le stress climatique de sa case.
     double sumR = 0.0, sumS = 0.0, sumRR = 0.0, sumSS = 0.0, sumRS = 0.0;
@@ -195,6 +196,8 @@ int main(int argc, char **argv)
             wall++;
         byGroup[ind.biologicalType]++;
         meanAge += ind.age;
+        if (ind.age < Energetics::YOUNG_AGE)
+            youngAlive += 1.0;
         if (ind.biologicalType == Taxonomy::BiologicalType::FISH)
         {
             fish++;
@@ -328,7 +331,7 @@ int main(int argc, char **argv)
     std::printf("{\"seed\":%u,\"moments\":%zu,\"momentFresques\":%d,\"momentLetters\":%d,\"lastSurvivors\":%d,\"extinctions\":%d,\"groupsLost\":%d,\"massExtinctions\":%d,\"newSpecies\":%d,\"collapses\":%d,\"pop\":%zu,\"lineages\":%zu,\"speciations\":%zu,\"occupied\":%d,"
                 "\"wallPct\":%.1f,\"borderPct\":%.1f,\"meanAge\":%.0f,"
                 "\"bird\":%zu,\"fish\":%zu,\"arthropod\":%zu,\"mollusc\":%zu,\"fishDryPct\":%.1f,"
-                "\"forbiddenPct\":%.2f,\"climateCorrelation\":%.3f,\"insulationCorrelation\":%.3f,\"insulationWithin\":%.3f,\"resistanceWithin\":%.3f,\"insulationGap\":%.3f,\"meanSize\":%.3f,\"kills\":%llu,\"birdGuilds\":%d,\"allGuilds\":%d,\"birdDietSpread\":%.3f,\"meanDiet\":%.3f,\"ignitions\":%llu,\"fishRate\":%.3f,\"birdRate\":%.3f,\"fishStarved\":%.3f,\"fishOld\":%.3f,\"fishEaten\":%.3f,\"birdStarved\":%.3f,\"birdOld\":%.3f,\"birdEaten\":%.3f,\"ranTicks\":%d,\"birdSpecies\":%d,\"plantLevel\":%.3f,\"sympatry\":%.3f,\"birdDietRange\":%.3f,\"localAdvantage\":%.3f,\"climateSpread\":%.3f,\"births\":%llu,\"starved\":%llu,\"oldAge\":%llu,\"predation\":%llu}\n",
+                "\"forbiddenPct\":%.2f,\"climateCorrelation\":%.3f,\"insulationCorrelation\":%.3f,\"insulationWithin\":%.3f,\"resistanceWithin\":%.3f,\"insulationGap\":%.3f,\"meanSize\":%.3f,\"kills\":%llu,\"birdGuilds\":%d,\"allGuilds\":%d,\"birdDietSpread\":%.3f,\"meanDiet\":%.3f,\"ignitions\":%llu,\"fishRate\":%.3f,\"birdRate\":%.3f,\"fishStarved\":%.3f,\"fishOld\":%.3f,\"fishEaten\":%.3f,\"birdStarved\":%.3f,\"birdOld\":%.3f,\"birdEaten\":%.3f,\"ranTicks\":%d,\"birdSpecies\":%d,\"plantLevel\":%.3f,\"sympatry\":%.3f,\"birdDietRange\":%.3f,\"localAdvantage\":%.3f,\"climateSpread\":%.3f,\"births\":%llu,\"starved\":%llu,\"oldAge\":%llu,\"predation\":%llu,\"youngDeaths\":%llu,\"youngAlive\":%.3f}\n",
                 seed, sim.getMoments().size(), fresques, letters, momentKinds["last_survivor"], momentKinds["extinction"], momentKinds["group_extinct"],
                 momentKinds["mass_extinction"], momentKinds["new_species"], momentKinds["collapse"],
                 inds.size(), lineages.size(), sim.getSpeciationEvents().size(), occupied,
@@ -340,6 +343,7 @@ int main(int argc, char **argv)
                 int(birdGuild[0]) + int(birdGuild[1]) + int(birdGuild[2]), int(anyGuild[0]) + int(anyGuild[1]) + int(anyGuild[2]),
                 birdMaxDiet > birdMinDiet ? birdMaxDiet - birdMinDiet : 0.0, dietSum / n, static_cast<unsigned long long>(sim.getIgnitionCount()), fishN > 0 ? fishRate / fishN : 0.0, birdN > 0 ? birdRate / birdN : 0.0, fishShare[0], fishShare[1], fishShare[2], birdShare[0], birdShare[1], birdShare[2], ranTicks, birdSpecies, inhabited > 0 ? plantSum / inhabited : 0.0, sympatric / n, birdDietRange, (gapToSpeciesMean - meanInsulationGap) / n, spreadOfIdeal / n,
                 static_cast<unsigned long long>(life.births), static_cast<unsigned long long>(life.starvationDeaths),
-                static_cast<unsigned long long>(life.oldAgeDeaths), static_cast<unsigned long long>(life.predationTransfers));
+                static_cast<unsigned long long>(life.oldAgeDeaths), static_cast<unsigned long long>(life.predationTransfers),
+                static_cast<unsigned long long>(life.youngDeaths), youngAlive / n);
     return 0;
 }

@@ -123,6 +123,8 @@ namespace Serina::Simulation
         uint64_t oldAgeDeaths = 0;
         uint64_t predationTransfers = 0;
         uint64_t predationKills = 0;
+        /// Morts avant YOUNG_AGE, toutes causes confondues.
+        uint64_t youngDeaths = 0;
         /// Individus éligibles à la reproduction (énergie/âge suffisants)
         /// mais seuls de leur espèce dans leur case cette génération-là :
         /// la mesure directe d'un effet Allee (pas de partenaire).
@@ -1603,7 +1605,7 @@ namespace Serina::Simulation
                     const auto trait = [](const Evolution::Organism &o, Genetics::TraitType type) { return normalizeTrait(type, o.getGenome().getTrait(type)); };
                     const double preyGrowth = growthOf(prey);
                     const double attack = Energetics::attack(trait(predator, Genetics::TraitType::AGGRESSION), trait(predator, Genetics::TraitType::SIZE) * growthOf(predator), trait(predator, Genetics::TraitType::VISION_RANGE));
-                    const double defense = Energetics::defense(trait(prey, Genetics::TraitType::SPEED) * preyGrowth, trait(prey, Genetics::TraitType::RESISTANCE));
+                    const double defense = Energetics::defense(trait(prey, Genetics::TraitType::SPEED), trait(prey, Genetics::TraitType::RESISTANCE)) * preyGrowth;
                     double evasion = 0.0;
                     auto preyOutputs = latestBrainOutputs_.find(prey.getId());
                     if (preyOutputs != latestBrainOutputs_.end() && preyOutputs->second.size() > WorldSimulationParameters::OUTPUT_EVASION_EFFORT)
@@ -1912,6 +1914,8 @@ namespace Serina::Simulation
                 if (o.isAlive())
                     continue;
                 recordCorpse(o, killedThisTick_.count(o.getId()) > 0);
+                if (o.getAge() < Energetics::YOUNG_AGE)
+                    lifeEvents_.youngDeaths++;
                 LifeTally &tally = tallies_[o.getSpecies()];
                 TickDeaths &deaths = deathsThisTick_[o.getSpecies()];
                 auto [cellX, cellY] = regionOf(o);
