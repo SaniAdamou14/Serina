@@ -24,6 +24,19 @@ namespace Serina::Energetics
     /// génération entière meurt au même moment : après un surpâturage, l'espèce disparaît d'un coup.
     inline constexpr double LIFESPAN_SPREAD = 0.3;
 
+    /// @brief Âge adulte : une part de la vie prévue par la longévité, au moins BREEDING_AGE.
+    inline double maturityAge(double share, double longevity)
+    {
+        return std::max(BREEDING_AGE, share * longevity * TICKS_PER_LONGEVITY);
+    }
+
+    /// @brief Part de la taille adulte atteinte à cet âge : `newborn` à la naissance, 1 à maturité.
+    /// Un petit attaque moins fort, fuit moins vite, coûte moins cher et fait un moindre repas.
+    inline double growth(double newborn, double age, double maturity)
+    {
+        return newborn + (1.0 - newborn) * std::min(1.0, age / maturity);
+    }
+
     /// @brief Métabolisme de base par tick (efficacité réelle).
     inline double metabolism(double efficiency) { return (1.0 - efficiency) * 0.1; }
 

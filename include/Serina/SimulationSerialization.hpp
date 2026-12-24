@@ -344,6 +344,8 @@ namespace Serina::Simulation
             {"huntSatiety", params_.huntSatiety},
             {"preyDietGap", params_.preyDietGap},
             {"preyDietMax", params_.preyDietMax},
+            {"maturityShare", params_.maturityShare},
+            {"newbornSize", params_.newbornSize},
             {"assortativeMatingGap", params_.assortativeMatingGap},
             {"nicheSplitGap", params_.nicheSplitGap},
             {"nicheSplitDuration", params_.nicheSplitDuration},
@@ -564,6 +566,8 @@ namespace Serina::Simulation
             params.huntSatiety = pj.value("huntSatiety", params.huntSatiety);
             params.preyDietGap = pj.value("preyDietGap", params.preyDietGap);
             params.preyDietMax = pj.value("preyDietMax", params.preyDietMax);
+            params.maturityShare = pj.value("maturityShare", params.maturityShare);
+            params.newbornSize = pj.value("newbornSize", params.newbornSize);
             params.assortativeMatingGap = pj.value("assortativeMatingGap", params.assortativeMatingGap);
             params.nicheSplitGap = pj.value("nicheSplitGap", params.nicheSplitGap);
             params.nicheSplitDuration = pj.value("nicheSplitDuration", params.nicheSplitDuration);

@@ -473,6 +473,10 @@ namespace Serina::Simulation
         /// Sans ce frein, être un peu plus carnivore que ses voisins payait toujours et le régime
         /// glissait vers la viande jusqu'à vider le monde (voir docs/ECOLOGIE.md).
         double preyDietMax = 0.35;
+        /// Stades de vie, neutres par défaut tant qu'ils ne sont pas réglés et mesurés : part de
+        /// la vie passée avant d'être adulte, et taille à la naissance en part de la taille adulte.
+        double maturityShare = 0.0;
+        double newbornSize = 1.0;
         /// Écart de régime au-delà duquel deux individus ne s'accouplent pas : ils ne
         /// partagent plus le même mode de vie. C'est ce qui rend possible une divergence sur place.
         double assortativeMatingGap = 0.15;
@@ -1499,7 +1503,7 @@ namespace Serina::Simulation
                 if (params_.sizeCostRate > 0.0)
                 {
                     double size = normalizeTrait(Genetics::TraitType::SIZE, organism.getGenome().getTrait(Genetics::TraitType::SIZE));
-                    organism.setEnergy(organism.getEnergy() - params_.sizeCostRate * size);
+                    organism.setEnergy(organism.getEnergy() - params_.sizeCostRate * size * growthOf(organism));
                 }
 
                 // Régulation par la densité : la case ne peut nourrir qu'un
@@ -1597,8 +1601,9 @@ namespace Serina::Simulation
                     }
 
                     const auto trait = [](const Evolution::Organism &o, Genetics::TraitType type) { return normalizeTrait(type, o.getGenome().getTrait(type)); };
-                    const double attack = Energetics::attack(trait(predator, Genetics::TraitType::AGGRESSION), trait(predator, Genetics::TraitType::SIZE), trait(predator, Genetics::TraitType::VISION_RANGE));
-                    const double defense = Energetics::defense(trait(prey, Genetics::TraitType::SPEED), trait(prey, Genetics::TraitType::RESISTANCE));
+                    const double preyGrowth = growthOf(prey);
+                    const double attack = Energetics::attack(trait(predator, Genetics::TraitType::AGGRESSION), trait(predator, Genetics::TraitType::SIZE) * growthOf(predator), trait(predator, Genetics::TraitType::VISION_RANGE));
+                    const double defense = Energetics::defense(trait(prey, Genetics::TraitType::SPEED) * preyGrowth, trait(prey, Genetics::TraitType::RESISTANCE));
                     double evasion = 0.0;
                     auto preyOutputs = latestBrainOutputs_.find(prey.getId());
                     if (preyOutputs != latestBrainOutputs_.end() && preyOutputs->second.size() > WorldSimulationParameters::OUTPUT_EVASION_EFFORT)
@@ -1610,11 +1615,21 @@ namespace Serina::Simulation
                     // Le prédateur mange le corps : réserves de la proie, et chair selon sa taille.
                     lifeEvents_.predationKills++;
                     lifeEvents_.predationTransfers++;
-                    predator.setEnergy(predator.getEnergy() + Energetics::huntGain(prey.getEnergy(), prey.getGenome().getTrait(Genetics::TraitType::SIZE)));
+                    predator.setEnergy(predator.getEnergy() + Energetics::huntGain(prey.getEnergy(), prey.getGenome().getTrait(Genetics::TraitType::SIZE) * preyGrowth));
                     killedThisTick_.insert(prey.getId());
                     prey.setAlive(false);
                 }
             }
+        }
+
+        double maturityOf(const Evolution::Organism &o) const
+        {
+            return Energetics::maturityAge(params_.maturityShare, o.getGenome().getTrait(Genetics::TraitType::LONGEVITY));
+        }
+
+        double growthOf(const Evolution::Organism &o) const
+        {
+            return Energetics::growth(params_.newbornSize, o.getAge(), maturityOf(o));
         }
 
         /// @brief Rendement d'un régime pour la part donnée : le généraliste paie son manque de spécialisation.
@@ -1929,7 +1944,7 @@ namespace Serina::Simulation
                     deaths.causes.oldAge++;
                 }
                 carrion_[static_cast<size_t>(cellY) * grid_.getWidth() + cellX] +=
-                    BODY_ENERGY_PER_SIZE * o.getGenome().getTrait(Genetics::TraitType::SIZE) + o.getEnergy() * 0.5;
+                    BODY_ENERGY_PER_SIZE * o.getGenome().getTrait(Genetics::TraitType::SIZE) * growthOf(o) + o.getEnergy() * 0.5;
                 if (o.getEnergy() <= 0.0)
                     lifeEvents_.starvationDeaths++;
                 else
@@ -1972,7 +1987,7 @@ namespace Serina::Simulation
             std::map<long long, std::map<std::string, std::vector<size_t>>> candidates;
             for (size_t i = 0; i < population_.size(); ++i)
             {
-                if (!population_[i].canReproduce())
+                if (!population_[i].canReproduce() || population_[i].getAge() < maturityOf(population_[i]))
                     continue;
                 auto [gx, gy] = regionOf(population_[i]);
                 candidates[regionKey(gx, gy)][population_[i].getSpecies()].push_back(i);

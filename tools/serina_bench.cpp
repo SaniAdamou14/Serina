@@ -60,6 +60,10 @@ namespace
             p.preyDietGap = value;
         else if (key == "preyDietMax")
             p.preyDietMax = value;
+        else if (key == "maturityShare")
+            p.maturityShare = value;
+        else if (key == "newbornSize")
+            p.newbornSize = value;
         else if (key == "plantHalfSaturation")
             p.plantHalfSaturation = value;
         else if (key == "huntSatiety")

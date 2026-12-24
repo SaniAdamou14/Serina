@@ -120,3 +120,21 @@ restent à faire comme systèmes complets.
 5. **Relations** : mutualisme, parasitisme, plantes qui évoluent.
 
 Chaque mécanisme doit exister aux deux échelles (individus et métapopulation) et être mesuré avant et après.
+
+## Les âges de la vie
+
+Aujourd'hui un animal est adulte à 10 ticks et naît à sa taille adulte : il n'y a pas de jeunesse. La durée
+prévue va de 500 à 2000 ticks selon la longévité, à 30 % près selon l'individu, et la faim, la chasse et les
+catastrophes en abrègent beaucoup.
+
+Premier pas : une maturité proportionnelle à la longévité (`maturityShare`) et une croissance depuis une petite
+taille (`newbornSize`). Un jeune attaque moins, fuit moins vite, coûte moins et fait un moindre repas. Neutre
+par défaut tant que ces conditions, fixées avant les essais, ne sont pas remplies sur des graines neuves :
+
+1. les oiseaux et les poissons ne disparaissent pas dans plus de mondes qu'aujourd'hui ;
+2. au moins deux niches dans autant de mondes qu'aujourd'hui ;
+3. les jeunes meurent nettement plus que les adultes ;
+4. les mondes d'une case durent toujours 60 000 ticks.
+
+Ensuite la maturité devra devenir un trait héritable : là où l'on meurt jeune, se reproduire tôt doit payer.
+
