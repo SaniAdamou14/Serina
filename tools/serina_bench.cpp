@@ -64,6 +64,8 @@ namespace
             p.maturityShare = value;
         else if (key == "newbornSize")
             p.newbornSize = value;
+        else if (key == "newbornForage")
+            p.newbornForage = value;
         else if (key == "plantHalfSaturation")
             p.plantHalfSaturation = value;
         else if (key == "huntSatiety")

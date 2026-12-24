@@ -479,6 +479,8 @@ namespace Serina::Simulation
         /// la vie passée avant d'être adulte, et taille à la naissance en part de la taille adulte.
         double maturityShare = 0.0;
         double newbornSize = 1.0;
+        /// Ce qu'un nouveau-né trouve à manger, en part de ce que trouve un adulte.
+        double newbornForage = 1.0;
         /// Écart de régime au-delà duquel deux individus ne s'accouplent pas : ils ne
         /// partagent plus le même mode de vie. C'est ce qui rend possible une divergence sur place.
         double assortativeMatingGap = 0.15;
@@ -1527,6 +1529,8 @@ namespace Serina::Simulation
                     forageEffort = brainOutputsIt->second[WorldSimulationParameters::OUTPUT_FORAGE_EFFORT];
                 foragingIncome *= (WorldSimulationParameters::MIN_FORAGE_EFFORT_FLOOR +
                                     (1.0 - WorldSimulationParameters::MIN_FORAGE_EFFORT_FLOOR) * forageEffort);
+
+                foragingIncome *= Energetics::growth(params_.newbornForage, organism.getAge(), maturityOf(organism));
 
                 auto relIt = regionRelations.find(region);
                 if (relIt != regionRelations.end())
