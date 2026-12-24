@@ -121,31 +121,35 @@ développement, un pas prend environ 3 ms au rang 16 (2562 tuiles).
 ### L'écart avec les individus
 
 `serina_meta_bench` simule la même case des deux façons. Sur les graines 201 à 208, jamais utilisées pour le
-réglage (8000 ticks, huit milieux) : les effectifs diffèrent d'un facteur 1,35, la survie des groupes de 0,16
-et les traits moyens de 0,067 sur une échelle de 0 à 1.
+réglage (8000 ticks, huit milieux) : les effectifs diffèrent d'un facteur 1,64, la survie des groupes de 0,15
+et les traits moyens de 0,052 sur une échelle de 0 à 1.
 
 | Milieu | Individus | Population |
 |---|---|---|
-| Prairie | 101 | 131 |
-| Forêt | 145 | 193 |
-| Marais | 170 | 220 |
-| Tropiques | 183 | 278 |
-| Eau douce | 123 | 162 |
-| Océan isolé | 0 | 17 |
+| Prairie | 85 | 128 |
+| Forêt | 160 | 190 |
+| Marais | 168 | 219 |
+| Tropiques | 241 | 274 |
+| Eau douce | 58 | 162 |
+| Océan isolé | 44 | 17 |
 | Désert, arctique | 0 | 0 |
 
-Écarts connus : la population porte 30 à 50 % d'individus en plus, une longévité un peu plus forte, et un
-océan isolé y reste parfois peuplé alors qu'il se vide toujours chez les individus.
+Écart connu : les effectifs se sont éloignés (le facteur était 1,35 avant la nouvelle règle de chasse),
+surtout en eau douce, où la population porte près de trois fois plus de poissons que les individus, et en mer,
+où elle en porte moins. Les traits, eux, restent proches.
 
 ### La planète, sur des graines nouvelles
 
-Graines 11 à 18, rang 16, 40 000 ticks : les oiseaux vivent encore sur les 8 planètes (de 57 à 382 tuiles),
-et des espèces nouvelles naissent des isolements. Deux îles séparées à climats différents se scindent en
-quelques milliers de ticks. Deux limites restent, communes aux deux échelles :
+Graines 11 à 18, rang 16, 40 000 ticks : les oiseaux vivent encore sur les 8 planètes, sur 87 à 388 tuiles, et
+leur régime moyen reste entre 0,43 et 0,50. Des espèces nouvelles naissent des isolements : entre deux îles
+coupées l'une de l'autre et de climats différents, la scission a lieu en moins de 5000 ticks sur 5 graines sur
+6 (la sixième perd l'île chaude). Deux limites restent :
 
 - les continents ne sont pas encore remplis à 40 000 ticks ;
-- à la longue, le régime glisse vers la viande (0,7 à 0,9 chez les oiseaux) et des mondes s'éteignent. La
-  cause est la règle de chasse au sein d'une espèce ; c'est l'objet de l'étape suivante.
+- peu d'espèces (2 à 9 vivantes), car la métapopulation ne scinde que les populations isolées, pas les niches.
+
+La règle de chasse au sein d'une espèce, commune aux deux échelles, est décrite dans
+[ECOLOGIE.md](ECOLOGIE.md).
 
 ## Les chiffres
 

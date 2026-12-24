@@ -39,6 +39,7 @@ namespace Serina::Evolution
         double energy_;
         double age_;
         double maxAge_;
+        double lifespan_ = 1.0; ///< Part de la durée de vie prévue par le trait LONGEVITY
         bool alive_;
 
         // Position et mouvement pour intégration avec moteur physique
@@ -71,6 +72,13 @@ namespace Serina::Evolution
         double getEnergy() const { return energy_; }
         double getAge() const { return age_; }
         double getMaxAge() const { return maxAge_; }
+        double getLifespanFactor() const { return lifespan_; }
+        /// @brief Fixe la durée de vie propre à cet individu, autour de celle de son trait.
+        void setLifespanFactor(double factor)
+        {
+            lifespan_ = factor;
+            maxAge_ = genome_->getTrait(Genetics::TraitType::LONGEVITY) * Energetics::TICKS_PER_LONGEVITY * factor;
+        }
         bool isAlive() const { return alive_; }
 
         // Position et mouvement
