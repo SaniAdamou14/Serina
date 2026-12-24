@@ -563,10 +563,14 @@ namespace Serina::Meta
             return rules_.huntRate * x.diet * (0.5 + 0.5 * settings_.huntEffort) * std::min(1.0, std::max(others, 0.0) / Ecology::DEFAULT_SATURATION_POPULATION);
         }
 
-        /// Un membre de sa propre espèce n'est une proie que s'il est nettement moins carnivore.
+        /// Part d'une population de sa propre espèce qui peut être une proie : herbivore, et
+        /// nettement moins carnivore que le chasseur.
         double preyShare(double hunterDiet, double preyDiet, double spread) const
         {
-            return below((hunterDiet - preyDiet - rules_.preyDietGap) / std::max(spread, 0.01));
+            if (rules_.preyDietGap > 1.0)
+                return 0.0; // pas de cannibalisme
+            const double eaten = std::min(hunterDiet - rules_.preyDietGap, rules_.preyDietMax);
+            return below((eaten - preyDiet) / std::max(spread, 0.01));
         }
 
         /// @brief La nourriture de la tuile aux effectifs actuels, à l'équilibre : les plantes et les

@@ -20,6 +20,9 @@ namespace Serina::Energetics
     inline constexpr double BREEDING_AGE = 10.0;
     /// Longévité 1.0 : ce nombre de ticks.
     inline constexpr double TICKS_PER_LONGEVITY = 1000.0;
+    /// Chacun vit un peu plus ou un peu moins que ce que dit sa longévité. Sans cet écart, une
+    /// génération entière meurt au même moment : après un surpâturage, l'espèce disparaît d'un coup.
+    inline constexpr double LIFESPAN_SPREAD = 0.3;
 
     /// @brief Métabolisme de base par tick (efficacité réelle).
     inline double metabolism(double efficiency) { return (1.0 - efficiency) * 0.1; }

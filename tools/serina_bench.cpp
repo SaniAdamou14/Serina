@@ -58,6 +58,8 @@ namespace
             p.carryingCapacityPerResource = value;
         else if (key == "preyDietGap")
             p.preyDietGap = value;
+        else if (key == "preyDietMax")
+            p.preyDietMax = value;
         else if (key == "plantHalfSaturation")
             p.plantHalfSaturation = value;
         else if (key == "huntSatiety")

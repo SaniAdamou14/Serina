@@ -465,9 +465,14 @@ namespace Serina::Simulation
         /// Énergie au-dessus de laquelle un prédateur repu ne chasse plus : il tue pour se
         /// nourrir, pas sans fin. Reste au-dessus du seuil de reproduction (50).
         double huntSatiety = 55.0;
-        /// Écart de régime qui fait d'un membre de sa propre espèce une proie : sans lui, une
-        /// espèce seule sur ses cases n'aurait rien à chasser et ne se diversifierait jamais.
+        /// Écart de régime qui fait d'un membre de sa propre espèce une proie : sans cette
+        /// chasse, une espèce seule sur ses cases n'aurait rien à chasser et aucun carnivore
+        /// n'apparaîtrait.
         double preyDietGap = 0.1;
+        /// Au sein d'une espèce, seuls les herbivores (régime sous ce seuil) sont des proies.
+        /// Sans ce frein, être un peu plus carnivore que ses voisins payait toujours et le régime
+        /// glissait vers la viande jusqu'à vider le monde (voir docs/ECOLOGIE.md).
+        double preyDietMax = 0.35;
         /// Écart de régime au-delà duquel deux individus ne s'accouplent pas : ils ne
         /// partagent plus le même mode de vie. C'est ce qui rend possible une divergence sur place.
         double assortativeMatingGap = 0.15;
@@ -539,7 +544,16 @@ namespace Serina::Simulation
                     genome->rescaleAllelesToRange(trait, limits.first, limits.second);
             const auto dietRange = Habitat::founderDietRange(type);
             genome->rescaleAllelesToRange(Genetics::TraitType::DIET, dietRange.first, dietRange.second);
-            return Evolution::Organism(std::move(genome), species);
+            Evolution::Organism founder(std::move(genome), species);
+            founder.setLifespanFactor(drawLifespan());
+            return founder;
+        }
+
+        /// @brief La durée de vie d'un nouveau-né, en part de celle que prévoit son trait.
+        double drawLifespan()
+        {
+            Det::UniformReal spread(1.0 - Energetics::LIFESPAN_SPREAD, 1.0 + Energetics::LIFESPAN_SPREAD);
+            return spread(rng_);
         }
 
         /// @brief Le nom fondateur d'un groupe, celui qu'on réintroduit.
@@ -1575,8 +1589,12 @@ namespace Serina::Simulation
                     auto &prey = population_[everyone[pick(rng_)]];
                     if (!prey.isAlive())
                         continue; // rencontre manquée
-                    if (prey.getSpecies() == predator.getSpecies() && diet - prey.getGenome().getTrait(Genetics::TraitType::DIET) < params_.preyDietGap)
-                        continue; // un semblable, pas une proie
+                    if (prey.getSpecies() == predator.getSpecies())
+                    {
+                        const double preyDiet = prey.getGenome().getTrait(Genetics::TraitType::DIET);
+                        if (preyDiet >= params_.preyDietMax || diet - preyDiet < params_.preyDietGap)
+                            continue; // un semblable, pas une proie
+                    }
 
                     const auto trait = [](const Evolution::Organism &o, Genetics::TraitType type) { return normalizeTrait(type, o.getGenome().getTrait(type)); };
                     const double attack = Energetics::attack(trait(predator, Genetics::TraitType::AGGRESSION), trait(predator, Genetics::TraitType::SIZE), trait(predator, Genetics::TraitType::VISION_RANGE));
@@ -2043,6 +2061,7 @@ namespace Serina::Simulation
                 if (constraints_.validateMutation(species, originalTraits, mutatedTraits, biologicalType))
                 {
                     Evolution::Organism child(std::move(childGenome), species);
+                    child.setLifespanFactor(drawLifespan());
                     double midX = (parent1.getX() + parent2.getX()) * 0.5;
                     double midY = (parent1.getY() + parent2.getY()) * 0.5;
                     child.setPosition(midX, midY);

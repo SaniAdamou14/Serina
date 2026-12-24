@@ -88,7 +88,7 @@ TEST_CASE("the life of a planet stays the same from one version to the next", "[
     auto life = lifeOn(42, 16);
     for (int i = 0; i < 8; ++i)
         life.step(1000.0);
-    CHECK(life.hash() == 0xad3e5a1b6b713c85ULL);
+    CHECK(life.hash() == 0xe38336c25c92b9f4ULL);
 }
 
 TEST_CASE("the history of a planet does not depend on the number of cores", "[metapopulation]") {

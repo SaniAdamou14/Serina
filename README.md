@@ -77,12 +77,12 @@ These are measured or read from the code. See the roadmap for the details.
   towards what the climate demands (mean gap 0.25 without selection, 0.12 with it on
   unseen seeds), but each species lives in a narrow range of climates, so there is no
   measurable local adaptation within a species. Biomes never change.
-- **Worlds do not last yet**: an animal may hunt a less carnivorous member of its own species, so diet drifts
-  towards meat until the food runs out. The default world can lose all its birds within 20 000 ticks.
-- **Few species**: a split needs real geographic isolation, and a 12×9 map has few
-  real barriers, so most splits come from diet. Worlds hold about 11 species after
-  20000 ticks. Founder groups are not always safe: fish survive in about half of
-  worlds at that length, birds and arthropods in about 5 out of 6.
+- **Hunting inside a species follows a fixed rule**: only herbivores (diet below 0.35) can be eaten by their
+  own kind. It keeps predators without the runaway to all-meat that used to empty worlds, but it stands in for
+  mechanisms that do not exist yet (life stages, disease, prey that fight back).
+- **Founder groups still die out early in some worlds**: birds were gone by tick 5,000 in 8 of 24 default
+  worlds (5 of 24 before the hunting rule, a gap within noise) and in 1 of 12 benchmark worlds at tick 8,000.
+- **Few species**: a split needs real geographic isolation, and a 12×9 map has few real barriers.
 - **Several traits have no direct effect on survival** yet: intelligence, hearing,
   camouflage, social behavior and reproduction rate.
 - **Climate is measured only on tuning seeds**: latitude, seasons, long cold and warm

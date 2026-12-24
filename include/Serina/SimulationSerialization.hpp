@@ -111,6 +111,7 @@ namespace Serina::Simulation
             {"genome", genomeToJson(o.getGenome())},
             {"energy", o.getEnergy()},
             {"age", o.getAge()},
+            {"lifespan", o.getLifespanFactor()},
             {"alive", o.isAlive()},
             {"x", o.getX()},
             {"y", o.getY()},
@@ -128,9 +129,9 @@ namespace Serina::Simulation
         org.setPosition(j.at("x").get<double>(), j.at("y").get<double>());
         org.setVelocity(j.value("vx", 0.0), j.value("vy", 0.0));
         org.setAlive(j.at("alive").get<bool>());
-        // maxAge_ n'est jamais sérialisé : il est recalculé automatiquement
-        // par le constructeur à partir du trait LONGEVITY du génome, qui
-        // vient d'être restauré à l'identique -- pas besoin de le dupliquer.
+        // L'âge limite se recalcule du trait LONGEVITY et de la part propre à l'individu ;
+        // les parties d'avant ce réglage vivent exactement la durée de leur trait.
+        org.setLifespanFactor(j.value("lifespan", 1.0));
         return org;
     }
 
@@ -342,6 +343,7 @@ namespace Serina::Simulation
             {"huntRate", params_.huntRate},
             {"huntSatiety", params_.huntSatiety},
             {"preyDietGap", params_.preyDietGap},
+            {"preyDietMax", params_.preyDietMax},
             {"assortativeMatingGap", params_.assortativeMatingGap},
             {"nicheSplitGap", params_.nicheSplitGap},
             {"nicheSplitDuration", params_.nicheSplitDuration},
@@ -561,6 +563,7 @@ namespace Serina::Simulation
             params.huntRate = pj.value("huntRate", params.huntRate);
             params.huntSatiety = pj.value("huntSatiety", params.huntSatiety);
             params.preyDietGap = pj.value("preyDietGap", params.preyDietGap);
+            params.preyDietMax = pj.value("preyDietMax", params.preyDietMax);
             params.assortativeMatingGap = pj.value("assortativeMatingGap", params.assortativeMatingGap);
             params.nicheSplitGap = pj.value("nicheSplitGap", params.nicheSplitGap);
             params.nicheSplitDuration = pj.value("nicheSplitDuration", params.nicheSplitDuration);
