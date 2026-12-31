@@ -72,6 +72,32 @@ TEST_CASE("life only lives where it can", "[metapopulation]") {
     }
 }
 
+TEST_CASE("a one-tile strait connects bird populations but a wider one isolates them", "[metapopulation]") {
+    const Meta::TileEnvironment land{};
+    Meta::TileEnvironment sea;
+    sea.biome = Ecosystem::EnvironmentType::OCEAN;
+    sea.water = true;
+    Meta::Settings settings;
+    settings.jumpRate = 0.0; // Tester la connectivité sans les vols aléatoires au large.
+    const Simulation::WorldSimulationParameters rules{};
+    Meta::PlanetLife life({land, sea, land, sea, sea, land},
+                          {{1}, {0, 2}, {1, 3}, {2, 4}, {3, 5}, {4}},
+                          {-1, -1, -1, -1, -1, -1}, 1.0, rules, 42, settings);
+    const auto birds = life.addSpecies("Canary", Taxonomy::BiologicalType::BIRD, -1, 0);
+    life.introduce(birds, 0, 100.0);
+    life.introduce(birds, 2, 20.0);
+    life.introduce(birds, 5, 20.0);
+    life.step(500.0); // Premier bilan d'isolement.
+
+    for (int island : {0, 2, 5}) {
+        REQUIRE(life.at(island).size() == 1);
+        REQUIRE(life.at(island).front().count >= rules.speciationMinCellPopulation);
+    }
+    CHECK(life.at(0).front().isolated == 0.0f);
+    CHECK(life.at(2).front().isolated == 0.0f);
+    CHECK(life.at(5).front().isolated > 0.0f);
+}
+
 TEST_CASE("no population becomes negative or undefined on a large planet", "[metapopulation]") {
     // Une tête de pont prise sur une population trop petite a déjà produit des effectifs
     // négatifs puis des variances négatives sur cette planète, vers 5000 ticks.
